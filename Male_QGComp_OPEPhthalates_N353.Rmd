@@ -1,0 +1,160 @@
+---
+title: "Male QGComp for OPE and Phthalates"
+author: "Samantha Lapehn"
+date: "03-29-25"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Males - QGComp for OPE and PHthalate Data with miRNAs
+Using this code to run quantile g-based computation for OPE mixtures and the placental transcriptome using code shared by Dennis Khodsevich. https://github.com/D-Khodasevich/EWAS_QGComp
+
+
+### Load Packages and Functions
+```{r packages}
+library(tidyverse)
+library(qgcomp)
+library(data.table)
+library(edgeR)
+
+source("/Volumes/paquette_a/slapehn/OPE_and_PlacentalTranscriptome/EWAS_QGComp Code from Dennis/EWAS_QGComp_Functions_Update3.R")
+#Updated source code received 8/21/23 and should fix the output when using the "full" option for the main and bootstrap functions
+```
+
+### Load Data
+Need covariates and exposure data
+```{r load data}
+load(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/FilteredNormalizedCounts_miRNAs_Male_032825.RData")
+CompleteCovars_Final <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/ReorderCompleteCovariates_Male_032825.csv")
+Metabolite_LogConc <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_Log_AllExposures_Male_032825.csv")
+```
+
+### Prepare Exposure Data
+Need to separate OPE and Phthalate Data for separate mixture analysis
+```{r prep exposure data}
+rownames(Metabolite_LogConc) <- Metabolite_LogConc$X
+Metabolite_LogConc <- Metabolite_LogConc %>%
+  dplyr::select(-X)
+
+Mixture_OPE <- Metabolite_LogConc[,1:5]
+Mixture_OPE$X <- rownames(Mixture_OPE)
+
+Mixture_Phthalate <- Metabolite_LogConc[,6:19]
+Mixture_Phthalate$X <- rownames(Mixture_Phthalate)
+Mixture_Phthalate <- Mixture_Phthalate %>%
+  dplyr::select(-dehp)
+
+Xnm_OPE <- colnames(Mixture_OPE)
+Xnm_OPE <- Xnm_OPE[1:5]
+Xnm_Phthalate <-colnames(Mixture_Phthalate)
+Xnm_Phthalate <-Xnm_Phthalate[1:13]
+```
+
+### Prepare Covariate Data
+Need to remove any covariates that we aren't using
+```{r covar prep}
+
+Covariates_Selected <- CompleteCovars_Final %>%
+  dplyr::select(X, h_m_prepreg_bmi, h_m_delivery_age, MatRaceRecode, MatEducRecode, Smoking_Composite, h_del_method, h_firstborn, LaborRecode, sncRNA_batch, OPE_SG, Phthalate_Avg_SG)
+
+#remove the unneeded specific gravity from each version
+OPE_Covars <- Covariates_Selected %>%
+  dplyr::select(-Phthalate_Avg_SG)
+
+Phthalate_Covars <- Covariates_Selected %>%
+  dplyr::select(-OPE_SG)
+
+covars_phthalate <- c("h_m_prepreg_bmi", "h_m_delivery_age", "MatRaceRecode", "MatEducRecode", "Smoking_Composite", "h_del_method", "h_firstborn", "LaborRecode", "sncRNA_batch", "Phthalate_Avg_SG")
+
+covars_OPE <- c("h_m_prepreg_bmi", "h_m_delivery_age", "MatRaceRecode", "MatEducRecode", "Smoking_Composite", "h_del_method", "h_firstborn", "LaborRecode", "sncRNA_batch", "OPE_SG")
+```
+
+### Combine Covariate and Exposure Data into Single dataframe for OPEs
+```{r combine exposure and covar for OPE}
+Pheno_OPE <- inner_join(OPE_Covars, Mixture_OPE, by=c("X"))
+rownames(Pheno_OPE) <- Pheno_OPE$X
+Pheno_OPE <- Pheno_OPE %>%
+  dplyr::select(-X)
+
+class(Pheno_OPE$h_c_sex)
+#Make sure certain covariates are indicated as factors
+Pheno_OPE$MatRaceRecode <- as.factor(Pheno_OPE$MatRaceRecode)
+Pheno_OPE$LaborRecode <- as.factor(Pheno_OPE$LaborRecode)
+Pheno_OPE$MatEducRecode <- as.factor(Pheno_OPE$MatEducRecode)
+Pheno_OPE$sncRNA_batch<- as.factor(Pheno_OPE$sncRNA_batch)
+Pheno_OPE$h_del_method<- as.factor(Pheno_OPE$h_del_method)
+Pheno_OPE$Smoking_Composite <- as.factor(Pheno_OPE$Smoking_Composite)
+Pheno_OPE$h_firstborn <- as.factor(Pheno_OPE$h_firstborn)
+
+#Check data types
+summary(Pheno_OPE)
+
+```
+
+
+### Combine Covariate and Exposure Data into Single dataframe for Phthalates
+```{r combine exposure and covar for OPE}
+Pheno_Phthalate <- inner_join(Phthalate_Covars, Mixture_Phthalate, by=c("X"))
+rownames(Pheno_Phthalate) <- Pheno_Phthalate$X
+Pheno_Phthalate <- Pheno_Phthalate %>%
+  dplyr::select(-X)
+
+class(Pheno_Phthalate$h_c_sex)
+#Make sure certain covariates are indicated as factors
+Pheno_Phthalate$MatRaceRecode <- as.factor(Pheno_Phthalate$MatRaceRecode)
+Pheno_Phthalate$LaborRecode <- as.factor(Pheno_Phthalate$LaborRecode)
+Pheno_Phthalate$MatEducRecode <- as.factor(Pheno_Phthalate$MatEducRecode)
+Pheno_Phthalate$sncRNA_batch<- as.factor(Pheno_Phthalate$sncRNA_batch)
+Pheno_Phthalate$h_del_method<- as.factor(Pheno_Phthalate$h_del_method)
+Pheno_Phthalate$Smoking_Composite <- as.factor(Pheno_Phthalate$Smoking_Composite)
+Pheno_Phthalate$h_firstborn <- as.factor(Pheno_Phthalate$h_firstborn)
+
+#Check data types
+summary(Pheno_Phthalate)
+
+```
+
+### Prep Expression Data
+```{r expr prep}
+meth <- cpm(Y_norm$counts, log=T)
+```
+
+### Check that order of Expression and Pheno Data are the same
+```{r check order}
+check_OPE <- colnames(meth) == rownames(Pheno_OPE)
+sum(check_OPE)
+
+check_Phthalate <- colnames(meth) == rownames(Pheno_Phthalate)
+sum(check_Phthalate)
+
+```
+
+## Bootstrap EWAS QGComp
+will perform bootstrapping 
+
+### Run Bootstrap EWAS QGComp
+Two new parametes need to be set for bootstrap version: 
+
+Bval is the number of bootstraps to perform
+seedval is to set a seed for reproducibility
+
+```{r bootstrap OPE}
+#ewas_qgcomp_fit.boot_OPE <- ewas_qgcomp.boot(pheno = Pheno_OPE, meth = meth, 
+                           #mix_comp = Xnm_OPE, covars = covars_OPE, mval_conversion=FALSE, 
+            #qval=4, output_type="full", Bval=1000, seedval=1234)
+
+#save(ewas_qgcomp_fit.boot_OPE, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/Male_OPE_QGComp_Results_032925.Rdata")
+```
+
+```{r bootstrap Phthalate}
+ewas_qgcomp_fit.boot_Phthalate <- ewas_qgcomp.boot(pheno = Pheno_Phthalate, meth = meth, 
+                           mix_comp = Xnm_Phthalate, covars = covars_phthalate, mval_conversion=FALSE, 
+            qval=4, output_type="full", Bval=1000, seedval=12345)
+
+#save(ewas_qgcomp_fit.boot_Phthalate, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/Male_Phthalate_QGComp_Results_051825.Rdata")
+```

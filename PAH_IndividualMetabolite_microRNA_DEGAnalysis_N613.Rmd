@@ -1,0 +1,152 @@
+---
+title: "IndividualMetabolite_PAH_DEGAnalysis_withSVA"
+author: "Samantha Lapehn"
+date: "2026-04-15"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Individual Metabolite PAH - DEG Analysis with SVA
+
+This code will be used to evaluate the association between individual PAH, OPE, and phthalate metabolites and the placental microRNA transcriptome. Covariates and Exposure Data have already been cleaned/processed and microRNAseq data has been TMM normalized and filtered. Latest version of exposure/covariate data is from 08/16/24 and latest version of microRNA data is from 08/16/24. 
+
+PAH data has been natural log transformed. Specific gravity is adjusted as a covariate.
+
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(edgeR)
+library(RColorBrewer)
+library(sva)
+library(openxlsx)
+library(pheatmap)
+```
+
+### Load Data
+```{r load data}
+load(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/FilteredNormalizedCounts_miRNAs_081624.RData")
+CompleteCovars_Final <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/ReorderCompleteCovariates_081624.csv")
+Metabolite_LogConc <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/Clean_Log_AllExposures_081624.csv")
+
+```
+
+### Fix Data Types
+Some of the factors need to be reset
+```{r}
+CompleteCovars_Final$MatRaceRecode <- as.factor(CompleteCovars_Final$MatRaceRecode)
+CompleteCovars_Final$MatEducRecode <- as.factor(CompleteCovars_Final$MatEducRecode)
+CompleteCovars_Final$LaborRecode <- as.factor(CompleteCovars_Final$LaborRecode)
+CompleteCovars_Final$h_firstborn <- as.factor(CompleteCovars_Final$h_firstborn)
+CompleteCovars_Final$h_del_method <- as.factor(CompleteCovars_Final$h_del_method)
+CompleteCovars_Final$child_birth_year <- as.factor(CompleteCovars_Final$child_birth_year)
+CompleteCovars_Final$h_c_sex <- as.factor(CompleteCovars_Final$h_c_sex)
+CompleteCovars_Final$Smoking_Composite <- as.factor(CompleteCovars_Final$Smoking_Composite)
+CompleteCovars_Final$sncRNA_batch <- as.factor(CompleteCovars_Final$sncRNA_batch)
+
+summary(CompleteCovars_Final)
+```
+
+### Organize Data
+```{r organize data}
+rownames(Metabolite_LogConc) <- Metabolite_LogConc$X
+Metabolite_LogConc <- Metabolite_LogConc %>%
+  dplyr::select(-X)
+
+rownames(CompleteCovars_Final) <- CompleteCovars_Final$X
+CompleteCovars_Final <- CompleteCovars_Final %>%
+  dplyr::select(-X)
+
+#Check that rownames line up
+sum(rownames(Metabolite_LogConc) == rownames(CompleteCovars_Final))
+
+#Reorder
+Metabolite_LogConc_Final <-Metabolite_LogConc[rownames(CompleteCovars_Final), ]
+
+#Check that rownames line up
+sum(rownames(Metabolite_LogConc_Final) == rownames(CompleteCovars_Final))
+```
+
+
+### Break Metabolite Dataframe into three chemical classes
+```{r metabolites by class}
+PAH_LogConc_Final <- Metabolite_LogConc_Final[,1:7]
+
+```
+
+
+### Run DEG Analysis on PAHs
+
+```{r PAH DEG Analysis}
+PAH_Results<-list()
+for(i in 1:dim(PAH_LogConc_Final)[2]){
+mod <-model.matrix(~+(PAH_LogConc_Final[,i])
+                   +CompleteCovars_Final$h_m_delivery_age
+                   +CompleteCovars_Final$h_m_prepreg_bmi
+                   +CompleteCovars_Final$h_c_sex
+                   +CompleteCovars_Final$MatRaceRecode
+                   +CompleteCovars_Final$MatEducRecode
+                   +CompleteCovars_Final$Smoking_Composite
+                   +CompleteCovars_Final$h_del_method
+                   +CompleteCovars_Final$h_firstborn
+                   +CompleteCovars_Final$LaborRecode
+                   +CompleteCovars_Final$sncRNA_batch
+                   +CompleteCovars_Final$PAH_SG
+  )
+
+mod0=mod[,-2]
+  sv <- sva(cpm(Y_norm, log = TRUE),mod, mod0)
+  mod_sv<-cbind(mod,sv$sv)
+  dim(mod)
+
+  v<-voom(Y_norm, mod_sv, plot=TRUE) 
+  designMatrix<-v$design
+fit <- eBayes(lmFit(v, designMatrix))
+Results<-topTable(fit, coef=2,number=dim(fit)[1],adjust.method="BH") #Coefficent 2 is the Metabolite
+par(mfrow=c(1,2))
+hist(Results$P.Value,breaks=20,main=colnames(PAH_LogConc_Final)[i])
+plot(Results$logFC,-log(Results$P.Value, base=10),ylim=c(0,8),pch=16,cex=0.5,main=colnames(PAH_LogConc_Final)[i],ylab="Log P Value",xlab="logFC")
+  Cutoff<-0.05/dim(Results)[1]
+  abline(h=-log(Cutoff, base=10),lwd=2,lty=2,col="blue")
+  abline(h=-log(0.05, base=10),lwd=1.5,lty=2,col="azure4")
+  
+  PAH_Results[[i]]<-Results
+  names(PAH_Results)[i]<-colnames(PAH_LogConc_Final)[i]
+}
+
+#save(PAH_Results, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/PAHMetabolite_FullSample_DEGs_withSVA_041526.Rdata")
+
+
+```
+
+# Pull Significant Results
+
+```{r pull DEGs}
+#PAH Results
+pah_1nap_DEGs <- PAH_Results$pah_1nap %>%
+  dplyr::filter(adj.P.Val<0.1)
+pah_2nap_DEGs <- PAH_Results$pah_2nap %>%
+  dplyr::filter(adj.P.Val<0.1)
+pah_2phen_DEGs <- PAH_Results$pah_2phen %>%
+  dplyr::filter(adj.P.Val<0.1)
+pah_3phen_DEGs <- PAH_Results$pah_3phen%>%
+  dplyr::filter(adj.P.Val<0.1)
+pah_19phen_DEGs <- PAH_Results$pah_19phen %>%
+  dplyr::filter(adj.P.Val<0.1)
+pah_239fluo_DEGs <- PAH_Results$pah_239fluo %>%
+  dplyr::filter(adj.P.Val<0.1)
+pah_1pyr_DEGs <- PAH_Results$pah_1pyr %>%
+  dplyr::filter(adj.P.Val<0.1)
+
+#No Significant Results
+
+```
+
+
+
+
+
+

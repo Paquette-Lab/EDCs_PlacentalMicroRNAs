@@ -1,0 +1,330 @@
+---
+title: "OPE_Phthalate_IndividualMetabolite_DEGAnalysis_withSVA"
+author: "Samantha Lapehn"
+date: "2024-08-23"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Individual Metabolite DEG Analysis for OPEs and Phthalates with SVA
+
+This code will be used to evaluate the association between individual OPE, and phthalate metabolites and the placental microRNA transcriptome. Covariates and Exposure Data have already been cleaned/processed and microRNAseq data has been TMM normalized and filtered. Latest version of exposure data is from 032825 and covariates from 032825 and latest version of microRNA data is from 032825. 
+
+Phthalate and OPE data have been natural log transformed. Specific gravity is adjusted as a covariate. Participants with more than one phthalate measure had their concentrations combined by geometric mean.
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(edgeR)
+library(RColorBrewer)
+library(sva)
+library(openxlsx)
+library(pheatmap)
+```
+
+### Load Data
+```{r load data}
+load(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/FilteredNormalizedCounts_miRNAs_032825.RData")
+CompleteCovars_Final <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/ReorderCompleteCovariates_032825.csv")
+Metabolite_LogConc <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_Log_AllExposures_032825.csv")
+
+```
+
+### Organize Data
+```{r organize data}
+rownames(Metabolite_LogConc) <- Metabolite_LogConc$X
+Metabolite_LogConc <- Metabolite_LogConc %>%
+  dplyr::select(-X)
+
+rownames(CompleteCovars_Final) <- CompleteCovars_Final$X
+CompleteCovars_Final <- CompleteCovars_Final %>%
+  dplyr::select(-X)
+
+#Check that rownames line up
+sum(rownames(Metabolite_LogConc) == rownames(CompleteCovars_Final))
+
+#Reorder
+Metabolite_LogConc_Final <-Metabolite_LogConc[rownames(CompleteCovars_Final), ]
+
+#Check that rownames line up
+sum(rownames(Metabolite_LogConc_Final) == rownames(CompleteCovars_Final))
+
+sum(rownames(Metabolite_LogConc_Final)==colnames(Y_norm$counts))
+
+sum(rownames(CompleteCovars_Final)==colnames(Y_norm$counts))
+```
+
+
+### Break Metabolite Dataframe into three chemical classes
+```{r metabolites by class}
+
+OPE_LogConc_Final <- Metabolite_LogConc_Final[,1:5]
+
+Phthalate_LogConc_Final <- Metabolite_LogConc_Final[,6:19]
+```
+
+### Factor Fix
+```{r factor fix}
+CompleteCovars_Final$MatRaceRecode <- as.factor(CompleteCovars_Final$MatRaceRecode)
+CompleteCovars_Final$MatEducRecode <- as.factor(CompleteCovars_Final$MatEducRecode)
+CompleteCovars_Final$LaborRecode <- as.factor(CompleteCovars_Final$LaborRecode)
+CompleteCovars_Final$h_firstborn <- as.factor(CompleteCovars_Final$h_firstborn)
+CompleteCovars_Final$h_del_method <- as.factor(CompleteCovars_Final$h_del_method)
+CompleteCovars_Final$child_birth_year <- as.factor(CompleteCovars_Final$child_birth_year)
+CompleteCovars_Final$h_c_sex <- as.factor(CompleteCovars_Final$h_c_sex)
+CompleteCovars_Final$Smoking_Composite <- as.factor(CompleteCovars_Final$Smoking_Composite)
+CompleteCovars_Final$sncRNA_batch <- as.factor(CompleteCovars_Final$sncRNA_batch)
+
+summary(CompleteCovars_Final)
+```
+
+
+### Run DEG Analysis on OPEs
+
+```{r OPE DEG Analysis}
+OPE_Results<-list()
+for(i in 1:dim(OPE_LogConc_Final)[2]){
+mod <-model.matrix(~+(OPE_LogConc_Final[,i])
+                   +CompleteCovars_Final$h_m_delivery_age
+                   +CompleteCovars_Final$h_m_prepreg_bmi
+                   +CompleteCovars_Final$h_c_sex
+                   +CompleteCovars_Final$MatRaceRecode
+                   +CompleteCovars_Final$MatEducRecode
+                   +CompleteCovars_Final$Smoking_Composite
+                   +CompleteCovars_Final$h_del_method
+                   +CompleteCovars_Final$h_firstborn
+                   +CompleteCovars_Final$LaborRecode
+                   +CompleteCovars_Final$sncRNA_batch
+                   +CompleteCovars_Final$OPE_SG
+  )
+
+mod0=mod[,-2]
+  sv <- sva(cpm(Y_norm, log = TRUE),mod, mod0)
+  mod_sv<-cbind(mod,sv$sv)
+  dim(mod)
+  
+  v<-voom(Y_norm, mod_sv, plot=TRUE) 
+  designMatrix<-v$design
+fit <- eBayes(lmFit(v, designMatrix))
+Results<-topTable(fit, coef=2,number=dim(fit)[1],adjust.method="BH") #Coefficent 2 is the Metabolite
+par(mfrow=c(1,2))
+hist(Results$P.Value,breaks=20,main=colnames(OPE_LogConc_Final)[i])
+plot(Results$logFC,-log(Results$P.Value, base=10),ylim=c(0,8),pch=16,cex=0.5,main=colnames(OPE_LogConc_Final)[i],ylab="Log P Value",xlab="logFC")
+  Cutoff<-0.05/dim(Results)[1]
+  abline(h=-log(Cutoff, base=10),lwd=2,lty=2,col="blue")
+  abline(h=-log(0.05, base=10),lwd=1.5,lty=2,col="azure4")
+  
+  OPE_Results[[i]]<-Results
+  names(OPE_Results)[i]<-colnames(OPE_LogConc_Final)[i]
+}
+
+#save(OPE_Results, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/OPEMetabolite_DEGs_withSVA_032825.Rdata")
+
+
+```
+
+
+### Run DEG Analysis on Phthalates
+
+```{r Phthalates DEG Analysis}
+Phthalate_Results<-list()
+for(i in 1:dim(Phthalate_LogConc_Final)[2]){
+mod <-model.matrix(~+(Phthalate_LogConc_Final[,i])
+                   +CompleteCovars_Final$h_m_delivery_age
+                   +CompleteCovars_Final$h_m_prepreg_bmi
+                   +CompleteCovars_Final$h_c_sex
+                   +CompleteCovars_Final$MatRaceRecode
+                   +CompleteCovars_Final$MatEducRecode
+                   +CompleteCovars_Final$Smoking_Composite
+                   +CompleteCovars_Final$h_del_method
+                   +CompleteCovars_Final$h_firstborn
+                   +CompleteCovars_Final$LaborRecode
+                   +CompleteCovars_Final$sncRNA_batch
+                   +CompleteCovars_Final$Phthalate_Avg_SG
+  )
+
+mod0=mod[,-2]
+  sv <- sva(cpm(Y_norm, log = TRUE),mod, mod0)
+  mod_sv<-cbind(mod,sv$sv)
+  dim(mod)
+  
+  v<-voom(Y_norm, mod_sv, plot=TRUE) 
+  designMatrix<-v$design
+fit <- eBayes(lmFit(v, designMatrix))
+Results<-topTable(fit, coef=2,number=dim(fit)[1],adjust.method="BH") #Coefficent 2 is the Metabolite
+
+par(mfrow=c(1,2))
+hist(Results$P.Value,breaks=20,main=colnames(Phthalate_LogConc_Final)[i])
+plot(Results$logFC,-log(Results$P.Value, base=10),ylim=c(0,8),pch=16,cex=0.5,main=colnames(Phthalate_LogConc_Final)[i],ylab="Log P Value",xlab="logFC")
+  Cutoff<-0.05/dim(Results)[1]
+  abline(h=-log(Cutoff, base=10),lwd=2,lty=2,col="blue")
+  abline(h=-log(0.05, base=10),lwd=1.5,lty=2,col="azure4")
+  
+  Phthalate_Results[[i]]<-Results
+  names(Phthalate_Results)[i]<-colnames(Phthalate_LogConc_Final)[i]
+}
+
+#save(Phthalate_Results, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/PhthalateMetabolite_DEGs_withSVA_032825.Rdata")
+
+
+```
+
+
+
+# Pull Significant Results
+
+```{r pull DEGs}
+#OPE Results
+dep_DEGs <- OPE_Results$dep %>%
+  dplyr::filter(adj.P.Val<0.1)
+dbup_dibp_DEGs <- OPE_Results$dbup_dibp %>%
+  dplyr::filter(adj.P.Val<0.1)
+bcetp_DEGs <- OPE_Results$bcetp %>%
+  dplyr::filter(adj.P.Val<0.1)
+bdcpp_DEGs <- OPE_Results$bdcpp %>%
+  dplyr::filter(adj.P.Val<0.1)
+dphp_DEGs <- OPE_Results$dphp %>%
+  dplyr::filter(adj.P.Val<0.1)
+
+#write.csv(bdcpp_DEGs, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/bdcpp_DEGs_withSVA_FDR0.1_032825.csv")
+
+#Phthalate Results
+mbp_DEGs <- Phthalate_Results$mbp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mbzp_DEGs <- Phthalate_Results$mbzp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mcinp_DEGs <- Phthalate_Results$mcinp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mciop_DEGs <- Phthalate_Results$mciop %>%
+  dplyr::filter(adj.P.Val<0.1)
+mcmhp_DEGs <- Phthalate_Results$mcmhp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mcpp_DEGs <- Phthalate_Results$mcpp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mecpp_DEGs <- Phthalate_Results$mecpp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mehhp_DEGs <- Phthalate_Results$mehhp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mehp_DEGs <- Phthalate_Results$mehp %>%
+  dplyr::filter(adj.P.Val<0.1)
+meohp_DEGs <- Phthalate_Results$meohp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mep_DEGs <- Phthalate_Results$mep %>%
+  dplyr::filter(adj.P.Val<0.1)
+mhpp_DEGs <- Phthalate_Results$mhpp %>%
+  dplyr::filter(adj.P.Val<0.1)
+mibp_DEGs <- Phthalate_Results$mibp %>%
+  dplyr::filter(adj.P.Val<0.1)
+dehp_DEGs <- Phthalate_Results$dehp %>%
+  dplyr::filter(adj.P.Val<0.1)
+
+#write.csv(mciop_DEGs, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/mciop_DEGs_withSVA_FDR0.1_032825.csv")
+
+#write.csv(mcinp_DEGs, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/mcinp_DEGs_withSVA_FDR0.1_032825.csv")
+
+#write.csv(mep_DEGs, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/mep_DEGs_withSVA_FDR0.1_032825.csv")
+
+#write.csv(mhpp_DEGs, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/mhpp_DEGs_withSVA_FDR0.1_032825.csv")
+
+```
+
+### Add results to single excel sheet
+Only saving for metabolites that have DEGs at FDR<0.1
+```{r save to excel}
+#Save Results
+names_DEGs <- list('BDCPP' = bdcpp_DEGs, 'MCIOP' = mciop_DEGs, 'MCINP' = mcinp_DEGs, 'MEP' = mep_DEGs, 'MHPP' = mhpp_DEGs)
+#write.xlsx(names_DEGs, rowNames=TRUE, file = '/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/CombinedDEGs_FDR0.1_withSVA_032825.xlsx')
+```
+
+### Volcano Plot with Labeled DEGs
+```{r Volcano Plots}
+par(mfrow=c(1,1))
+MakeVPlot_bothdir<-function(Results,Title){
+sig<-subset(Results,adj.P.Val<0.1)
+sig<-sig[order(sig$adj.P.Val),]
+
+
+sig_up<-subset(sig,logFC>0)
+
+sig_down<-subset(sig,logFC<0)
+
+ColorPalette<-brewer.pal(11,"RdBu")
+ColorPalette<-ColorPalette[c(2:4,8:10)]
+
+plot(Results$logFC,-log(Results$P.Value, base=10),ylim=c(0,5), xlim=c(-0.2, 0.2), pch=20,cex=0.35,main=Title,ylab="Negative Log p-value",xlab="Log Fold Change",col="grey60")
+points(sig_up$logFC,-log(sig_up$P.Value, base=10),pch=20,cex=0.75,col=ColorPalette[3])
+text(sig_up$logFC,-log(sig_up$P.Value, base=10), sig_up$miRNA,cex=0.5,col="Black",pos=1)
+
+points(sig_down$logFC,-log(sig_down$P.Value, base=10),pch=20,cex=0.75,col=ColorPalette[4])
+text(sig_down$logFC,-log(sig_down$P.Value, base=10),sig_down$miRNA,cex=0.5,col="Black",pos=1)
+Cutoff<-0.05/dim(Results)[1]
+  abline(h=-log(Cutoff, base=10),lwd=2,lty=2,col="blue")
+  abline(h=-log(0.05, base=10),lwd=1.5,lty=2,col="azure4")
+
+}
+
+MakeVPlot_uponly<-function(Results,Title){
+sig<-subset(Results,adj.P.Val<0.1)
+sig<-sig[order(sig$adj.P.Val),]
+
+
+sig_up<-subset(sig,logFC>0)
+
+
+ColorPalette<-brewer.pal(11,"RdBu")
+ColorPalette<-ColorPalette[c(2:4,8:10)]
+
+plot(Results$logFC,-log(Results$P.Value, base=10),ylim=c(0,5), xlim=c(-0.2, 0.2), pch=20,cex=0.35,main=Title,ylab="Negative Log p-value",xlab="Log Fold Change",col="grey60")
+points(sig_up$logFC,-log(sig_up$P.Value, base=10),pch=20,cex=0.75,col=ColorPalette[3])
+text(sig_up$logFC,-log(sig_up$P.Value, base=10), sig_up$miRNA,cex=0.5,col="Black",pos=1)
+Cutoff<-0.05/dim(Results)[1]
+  abline(h=-log(Cutoff, base=10),lwd=2,lty=2,col="blue")
+  abline(h=-log(0.05, base=10),lwd=1.5,lty=2,col="azure4")
+
+
+}
+
+MakeVPlot_downonly<-function(Results,Title){
+sig<-subset(Results,adj.P.Val<0.1)
+sig<-sig[order(sig$adj.P.Val),]
+
+
+sig_down<-subset(sig,logFC<0)
+
+
+ColorPalette<-brewer.pal(11,"RdBu")
+ColorPalette<-ColorPalette[c(2:4,8:10)]
+
+plot(Results$logFC,-log(Results$P.Value, base=10),ylim=c(0,5), xlim=c(-0.2, 0.2), pch=20,cex=0.35,main=Title,ylab="Negative Log p-value",xlab="Log Fold Change",col="grey60")
+points(sig_down$logFC,-log(sig_down$P.Value, base=10),pch=20,cex=0.75,col=ColorPalette[3])
+text(sig_down$logFC,-log(sig_down$P.Value, base=10), sig_down$miRNA,cex=0.5,col="Black",pos=1)
+Cutoff<-0.05/dim(Results)[1]
+  abline(h=-log(Cutoff, base=10),lwd=2,lty=2,col="blue")
+  abline(h=-log(0.05, base=10),lwd=1.5,lty=2,col="azure4")
+
+}
+MCIOP_Results <- Phthalate_Results$mciop
+MCIOP_Results$miRNA <- rownames(MCIOP_Results)
+MakeVPlot_bothdir(MCIOP_Results, "MCIOP")
+
+MCINP_Results <- Phthalate_Results$mcinp
+MCINP_Results$miRNA <- rownames(MCINP_Results)
+MakeVPlot_uponly(MCINP_Results, "MCINP")
+
+MEP_Results <- Phthalate_Results$mep
+MEP_Results$miRNA <- rownames(MEP_Results)
+MakeVPlot_downonly(MEP_Results, "MEP")
+
+MHPP_Results <- Phthalate_Results$mhpp
+MHPP_Results$miRNA <- rownames(MHPP_Results)
+MakeVPlot_uponly(MHPP_Results, "MHPP")
+
+BDCPP_Results <- OPE_Results$bdcpp
+BDCPP_Results$miRNA <- rownames(BDCPP_Results)
+MakeVPlot_downonly(BDCPP_Results, "BDCPP")
+```
+
+

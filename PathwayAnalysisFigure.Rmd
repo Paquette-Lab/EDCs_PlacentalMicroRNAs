@@ -1,0 +1,227 @@
+---
+title: "miRNA_PathwayFigure"
+author: "Samantha Lapehn Young"
+date: "2025-10-07"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## miRNA Pathway Figure
+Making a figure for the pathways enriched for EDC associated miRNA targets for all models (including sex stratified and mixtures).
+Will make a dotplot and a heatmap that will allow for better annotation of groups. The heatmap is the intended figure for publication. 
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(pheatmap)
+library(RColorBrewer)
+```
+
+### Load Data
+
+```{r load data}
+Pathways <- read.csv("/Volumes/paquette_a/CANDLE_miRNA/network_generation/interpretation/complete_pathway_enrichment_results.csv")
+SigPathways <- Pathways %>%
+  dplyr::filter(FDR<0.05)
+
+AllmiRNAs <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllmiRNAs_052125.csv")
+
+Phthalate_miRNAs <- AllmiRNAs %>%
+  dplyr::filter(EDC=="Phthalate")
+
+OPE_miRNAs <- AllmiRNAs %>%
+  dplyr::filter(EDC=="OPE")
+
+PAH_miRNAs <- AllmiRNAs %>%
+  dplyr::filter(EDC=="PAH")
+
+```
+
+### Organize Data
+```{r organize data}
+#Remove hsa- prefix from miRNA
+SigPathways$miRNA <- sub("^hsa-", "", SigPathways$miRNA)
+#Remove underscores from pathway names
+SigPathways$Pathway <-  gsub("_", " ", SigPathways$Pathway)
+#Filter to only pathways that are matched to at least one miRNA
+SigPathways_Matched <- SigPathways %>%
+  dplyr::filter(SigPathways$miRNA %in% AllmiRNAs$miRNA)
+length(unique(SigPathways_Matched$Pathway))
+
+#Pull Pathways for each subclass
+
+SigPathways_Phthalates <-SigPathways %>%
+  dplyr::filter(SigPathways$miRNA %in% Phthalate_miRNAs$miRNA)
+
+SigPathways_PAHs <-SigPathways %>%
+  dplyr::filter(SigPathways$miRNA %in% PAH_miRNAs$miRNA)
+
+SigPathways_OPEs <-SigPathways %>%
+  dplyr::filter(SigPathways$miRNA %in% OPE_miRNAs$miRNA)
+
+#Add annotation to pathways for heatmap
+SigPathways_Annotated <- inner_join(AllmiRNAs, SigPathways, by=c("miRNA"))
+
+```
+
+### Add KEGG pathway annotation
+Pathway annotation includes pathway categories from KEGG: https://www.genome.jp/kegg/pathway.html
+```{r KEGG}
+Pathway_annot <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/EDC_miRNA_KEGGCategories.csv")
+
+Pathway_annot$Pathway <- gsub("\u00A0", " ", Pathway_annot$Pathway)
+SigPathways_Matched$Pathway <- gsub("\u00A0", " ", SigPathways_Matched$Pathway)
+SigPathways_Annotated$Pathway <- gsub("\u00A0", " ", SigPathways_Annotated$Pathway)
+
+# Trim and join
+Pathway_annot$Pathway <- trimws(Pathway_annot$Pathway)
+SigPathways_Matched$Pathway <- trimws(SigPathways_Matched$Pathway)
+SigPathways_Annotated$Pathway <- trimws(SigPathways_Annotated$Pathway)
+
+SigPathways_Annot <- inner_join(SigPathways_Matched, Pathway_annot, by = "Pathway")
+SigPathways_Annot_Heatmap <- inner_join(SigPathways_Annotated, Pathway_annot, by="Pathway")
+```
+
+
+### Dot Plot
+```{r dot plot}
+SigPathways_Annot <- SigPathways_Annot %>%
+  arrange(Category, SpecificCategory, Pathway) %>%
+  mutate(Pathway = factor(Pathway, levels = unique(Pathway)))
+
+ggplot(SigPathways_Annot, aes(x=miRNA, y=Pathway, color=Category)) + 
+  geom_point(aes(size = -log10(FDR))) +
+  theme_bw() +
+   scale_color_manual(values=c("Metabolism"="#e78ac3", "Genetic Information Processing"="#fc8d62", "Environmental Information Processing"="#8da0cb", "Organismal Systems"="#66c2a5", "Cellular Processes"="#ffd92f"))+
+  scale_x_discrete(labels = function(x) stringr::str_wrap(x, width = 5)) +
+  theme(plot.title=element_text(size=8), axis.text.y=element_text(size=10),axis.text.x = element_text(angle=45, size=12, hjust=1), legend.text=element_text(size=10), axis.title.x=element_blank(), axis.title.y=element_blank())
+```
+
+### Heatmap-specific Data Prep
+```{r}
+#Prepare data matrix
+#First pull columns needed
+DataforHeatmap <- SigPathways_Annot_Heatmap %>%
+  dplyr::select(miRNA, Pathway, FDR)
+#change FDR to -log10(FDR)
+DataforHeatmap$NegLog10FDR <- -log(DataforHeatmap$FDR, base=10)
+DataforHeatmap <- DataforHeatmap %>%
+  dplyr::select(-FDR)
+#We need to keep duplicate miRNAs since they will be annotated differently so here I am adding suffixes for now
+DataforHeatmap <- DataforHeatmap %>%
+  group_by(Pathway, miRNA) %>%
+  mutate(miRNA = make.unique(as.character(miRNA))) %>%
+  ungroup()
+#Pivot the data to be in the correct format for the heatmap
+DataforHeatmap_wide <- DataforHeatmap %>%
+  pivot_wider(names_from = miRNA, values_from = NegLog10FDR)
+#Make Pathways into Rownames
+DataforHeatmap_wide <- as.data.frame(DataforHeatmap_wide)
+rownames(DataforHeatmap_wide) <- DataforHeatmap_wide$Pathway
+DataforHeatmap_wide$Pathway <- NULL
+
+Heatmap_matrix <- as.matrix(DataforHeatmap_wide)
+
+## Prepare annotation information. 
+miRNAorder <- colnames(DataforHeatmap_wide)
+miRNAorder_clean <-sub("\\.\\d+$", "", miRNAorder)
+print(miRNAorder)
+print(miRNAorder_clean)
+
+AnnotationInfo <- SigPathways_Annot_Heatmap %>%
+  dplyr::select(miRNA, Sample, EDC, Analysis, Index)
+
+AnnotationInfo_unique <- AnnotationInfo %>%
+  dplyr::distinct(miRNA, Index, .keep_all = TRUE)
+
+sum(AnnotationInfo_unique$miRNA==miRNAorder_clean)
+#Now that we have the annotation information and have verified that the order is the same:
+#We want to be able to tell: 
+#1: Which EDC class an miRNA is associated with
+EDC_Class <- AnnotationInfo_unique$EDC
+#2: Which specific metabolite an miRNA is associated with
+Metabolite <- AnnotationInfo_unique$Analysis
+#3: Which sample was the associaiton in (Full, Male, Female)
+Sample <- AnnotationInfo_unique$Sample
+#4: Which KEGG Category is the pathway from 
+Category_annot <- SigPathways_Annot_Heatmap %>%
+  dplyr::select(Pathway, Category) %>%
+  dplyr::distinct()
+rownames(Category_annot) <- Category_annot$Pathway
+Row_Annot <- Category_annot %>%
+  dplyr::select(Category)
+colnames(Row_Annot) <-c("KEGG Category")
+
+#Combine the column annotations
+Col_Annot <-data.frame(EDC_Class, Metabolite, Sample)
+rownames(Col_Annot) <- miRNAorder
+colnames(Col_Annot) <- c("EDC Class", "Metabolite", "Sample")
+Col_Annot$`EDC Class` <- as.character(Col_Annot$`EDC Class`)
+Col_Annot$Metabolite <- as.character(Col_Annot$Metabolite)
+Col_Annot$Sample <- as.character(Col_Annot$Sample)
+
+#Prepare Colors for Heatmap
+library(viridis)
+#heatmap_color <- brewer.pal(9, "Blues")
+heatmap_color <- viridis(100, direction=-1)
+
+#Sort the data by Rows First
+Row_Annot$`KEGG Category` <- as.character(Row_Annot$`KEGG Category`)
+
+# Order rownames by KEGG Category
+row_order <- rownames(Row_Annot)[order(Row_Annot$`KEGG Category`)]
+
+# Reorder the matrix and annotation
+Heatmap_matrix_rowsorted <- Heatmap_matrix[row_order, , drop=FALSE]
+Row_Annot_sorted <- Row_Annot[row_order, , drop=FALSE]
+
+#sort the data columns next
+col_order <- rownames(Col_Annot)[
+  order(Col_Annot$`EDC Class`, Col_Annot$Sample, Col_Annot$Metabolite)
+]
+Heatmap_matrix_finalsorted <- Heatmap_matrix_rowsorted[, col_order, drop = FALSE]
+Col_Annot_sorted <- Col_Annot[col_order, , drop = FALSE]
+
+#Set Colors for the Annotation
+annotation_colors <- list(
+  `EDC Class` = c("AllEDC" = "#F66D74", "OPE" = "#FACB77", "PAH" = "#36A284", "Phthalate"="#2C7CD9"),
+  Sample = c("All" = "black", "Female" = "magenta", "Male" = "blue"),
+  Metabolite=c("239-Fluo"="#BEEEC5", "BDCPP"="#F9B800", "DEHP"="#59C5DD", "DPHP"="#FCE599", "MBZP"="#1C5B89", "MCIOP"="#2D7DA1", "MCMHP"="#ADD7E5", "MECPP"="#3CB4D8", "MEP"="#1E6190", "Mixture"="#8B008A"),
+  `KEGG Category` = c("Cellular Processes"="#FBDA2F", "Environmental Information Processing"="#8DA0CB", "Genetic Information Processing"="#F78D63", "Metabolism"="#E78AC4", "Organismal Systems"="#66C2A6")
+  
+)
+
+#Remove .1 and .2 from duplicates miRNA names
+original_colnames <- colnames(Heatmap_matrix_finalsorted)
+display_colnames <- gsub("\\.[0-9]+$", "", original_colnames)
+
+```
+
+
+### Heatmap
+```{r pathway heatmap}
+
+pheatmap(Heatmap_matrix_finalsorted, 
+         color=heatmap_color,
+         na_col = "lightgrey", 
+         cluster_rows=FALSE, 
+         cluster_cols=FALSE, 
+         annotation_col = Col_Annot_sorted, 
+         annotation_row = Row_Annot_sorted, 
+         annotation_colors=annotation_colors,
+         border_color = "darkgrey", 
+         cellwidth = 15,  
+         cellheight = 10, 
+         angle_col=45,
+         labels_col = display_colnames)
+
+
+```
+
+
+ 

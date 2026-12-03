@@ -1,0 +1,161 @@
+---
+title: "QGComp for All EDCs- miRNA"
+author: "Samantha Lapehn"
+date: "05-02-2025"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+## QGComp for PAHs, OPEs, and Phthalates (All EDC Mixture) with miRNAs - Female Stratified
+Using this code to run quantile g-based computation for OPE mixtures and the placental transcriptome using code shared by Dennis Khodsevich. https://github.com/D-Khodasevich/EWAS_QGComp
+
+Sample size is N=317 in line with the availability of PAH data in a female stratified subset which is lower than OPEs and Phthalates.
+
+### Load Packages and Functions
+```{r packages}
+library(tidyverse)
+library(qgcomp)
+library(data.table)
+library(edgeR)
+
+source("/Volumes/paquette_a/slapehn/OPE_and_PlacentalTranscriptome/EWAS_QGComp Code from Dennis/EWAS_QGComp_Functions_Update3.R")
+#Updated source code received 8/21/23 and should fix the output when using the "full" option for the main and bootstrap functions
+```
+
+### Load Data
+Need covariates and exposure data
+NOTE: Different data used for OPE + Phthalates analyses that had higher sample size after excluding PAHs. Using this sample size/data version only for PAH analysis. 
+```{r load data}
+load(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/FilteredNormalizedCounts_miRNAs_081624.RData")
+CompleteCovars_Final_forPAH <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/ReorderCompleteCovariates_081624.csv")
+Metabolite_LogConc_forPAH <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/Clean_Log_AllExposures_081624.csv")
+
+CompleteCovars_Final_forOPEPhthalate <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/ReorderCompleteCovariates_032825.csv")
+Metabolite_LogConc_forOPEPhthalate <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_Log_AllExposures_032825.csv")
+
+
+```
+
+### Prepare Exposure Data
+Removing dehp since it was not actually measured and is a molar sum of some of the metabolite values.
+```{r prep exposure data}
+rownames(Metabolite_LogConc_forPAH) <- Metabolite_LogConc_forPAH$X
+Metabolite_LogConc_forPAH <- Metabolite_LogConc_forPAH %>%
+  dplyr::select(-X)
+PAHs <-Metabolite_LogConc_forPAH[,1:7]
+rownames(PAHs) <- rownames(Metabolite_LogConc_forPAH)
+
+rownames(Metabolite_LogConc_forOPEPhthalate) <- Metabolite_LogConc_forOPEPhthalate$X
+Metabolite_LogConc_forOPEPhthalate <- Metabolite_LogConc_forOPEPhthalate %>%
+  dplyr::filter(X %in% rownames(Metabolite_LogConc_forPAH))
+Metabolite_LogConc_forOPEPhthalate <- Metabolite_LogConc_forOPEPhthalate %>%
+  dplyr::select(-X)
+#Check that rows are in the same order
+sum(rownames(Metabolite_LogConc_forOPEPhthalate) == rownames(PAHs))
+PAHs <- PAHs[rownames(Metabolite_LogConc_forOPEPhthalate), ]
+sum(rownames(Metabolite_LogConc_forOPEPhthalate) == rownames(PAHs))
+Mixture <- cbind(Metabolite_LogConc_forOPEPhthalate, PAHs)
+Mixture <- Mixture %>%
+  dplyr::select(-dehp)
+
+Xnm <- colnames(Mixture)
+
+```
+
+### Prepare Covariate Data
+Need to remove any covariates that we aren't using
+```{r covar prep}
+CombinedCovars <- right_join(CompleteCovars_Final_forOPEPhthalate, CompleteCovars_Final_forPAH)
+CombinedCovars <- CombinedCovars %>%
+  dplyr::filter(h_c_sex=="F")
+
+#Calculate the average SG of all three EDC classes to use as SG proxy
+CombinedCovars$Avg_SG <- (CombinedCovars$PAH_SG + CombinedCovars$OPE_SG + CombinedCovars$Phthalate_Avg_SG)/3
+
+Covariates_Selected <- CombinedCovars %>%
+  dplyr::select(X, h_m_prepreg_bmi, h_m_delivery_age, MatRaceRecode, MatEducRecode, Smoking_Composite, h_del_method, h_firstborn, LaborRecode, sncRNA_batch, Avg_SG)
+Covars <- Covariates_Selected
+
+covars <- c("h_m_prepreg_bmi", "h_m_delivery_age", "MatRaceRecode", "MatEducRecode", "Smoking_Composite", "h_del_method", "h_firstborn", "LaborRecode", "sncRNA_batch", "Avg_SG")
+
+```
+
+### Combine Covariate and Exposure Data into Single dataframe
+```{r combine exposure and covar for OPE}
+Mixture$X <- rownames(Mixture)
+Pheno <- inner_join(Covars, Mixture, by=c("X"))
+rownames(Pheno) <- Pheno$X
+Pheno <- Pheno %>%
+  dplyr::select(-X)
+
+#Make sure certain covariates are indicated as factors
+Pheno$MatRaceRecode <- as.factor(Pheno$MatRaceRecode)
+Pheno$LaborRecode <- as.factor(Pheno$LaborRecode)
+Pheno$MatEducRecode <- as.factor(Pheno$MatEducRecode)
+Pheno$sncRNA_batch<- as.factor(Pheno$sncRNA_batch)
+Pheno$h_del_method<- as.factor(Pheno$h_del_method)
+Pheno$Smoking_Composite <- as.factor(Pheno$Smoking_Composite)
+Pheno$h_firstborn <- as.factor(Pheno$h_firstborn)
+
+#Check data types
+summary(Pheno)
+
+```
+
+
+### Prep Expression Data
+```{r expr prep}
+meth <- cpm(Y_norm$counts, log=T)
+meth <- meth[, colnames(meth) %in% CombinedCovars$X]
+dim(meth)
+```
+
+### Check that order of Expression and Pheno Data are the same
+```{r check order}
+check<- colnames(meth) == rownames(Pheno)
+sum(check)
+
+meth <- meth[, rownames(Pheno)]
+check<- colnames(meth) == rownames(Pheno)
+sum(check)
+```
+
+## Bootstrap EWAS QGComp
+will perform bootstrapping 
+
+### Run Bootstrap EWAS QGComp
+Two new parametes need to be set for bootstrap version: 
+
+Bval is the number of bootstraps to perform
+seedval is to set a seed for reproducibility
+
+```{r bootstrap}
+ewas_qgcomp_fit.boot <- ewas_qgcomp.boot(pheno = Pheno, meth = meth, 
+                           mix_comp = Xnm, covars = covars, mval_conversion=FALSE, 
+            qval=4, output_type="full", Bval=1000, seedval=1234)
+
+save(ewas_qgcomp_fit.boot, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_Female_N317_051725.Rdata")
+```
+
+### Check for sig results
+Using p<0.005 here for significance
+```{r filter}
+AllEDC_QGComp_results <- ewas_qgcomp_fit.boot$results
+AllEDC_QGComp_Sig <- AllEDC_QGComp_results %>%
+  dplyr::filter(pval<0.005)
+AllEDC_QGComp_results$FDR <- p.adjust(AllEDC_QGComp_results$pval, method="BH")
+
+#save unfiltered results dataframe
+#write.csv(AllEDC_QGComp_results, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_Female_N317_051725.csv")
+
+# No SIg
+```
+
+
+

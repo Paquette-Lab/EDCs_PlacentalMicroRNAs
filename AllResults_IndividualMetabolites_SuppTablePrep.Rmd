@@ -1,0 +1,213 @@
+---
+title: "AllResults_SuppTable_Organization"
+author: "Samantha Lapehn"
+date: "2026-04-15"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## EDC + miRNAs: All Results- Supp Table Organization
+
+In this file- I'll be organizing the full results from the EDC + miRNA project to use for a large supplemental table. 
+
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(writexl)
+```
+
+### Load Data
+Loading Full results of individual metabolites analyses in full and sex-stratified samples
+```{r load data}
+#Phthalates
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/PhthalateMetabolite_DEGs_withSVA_032825.Rdata")
+Phthalate_Results_Full <- Phthalate_Results
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/SexStratified/PhthalateMetabolite_DEGs_withSVA_Female_032825.Rdata")
+Phthalate_Results_Female <- Phthalate_Results
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/SexStratified/PhthalateMetabolite_DEGs_withSVA_Male_032825.Rdata")
+Phthalate_Results_Male <- Phthalate_Results
+
+#OPEs
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/FullSample_N712/OPEMetabolite_DEGs_withSVA_032825.Rdata")
+OPE_Results_Full <- OPE_Results
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/SexStratified/OPEMetabolite_DEGs_withSVA_Female_032825.Rdata")
+OPE_Results_Female <- OPE_Results
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/SexStratified/OPEMetabolite_DEGs_withSVA_Male_032825.Rdata")
+OPE_Results_Male <- OPE_Results
+
+#PAHs
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/PAHMetabolite_FullSample_DEGs_withSVA_041526.Rdata")
+PAH_Results_Full <- PAH_Results
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/PAHMetabolite_DEGs_withSVA_Female_N317_051625.Rdata")
+PAH_Results_Female <- PAH_Results
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/PAHMetabolite_DEGs_withSVA_Male_N296_051625.Rdata")
+PAH_Results_Male <- PAH_Results
+
+#Remove the extra versions with unspecified names
+rm(OPE_Results, Phthalate_Results, PAH_Results)
+```
+
+### Collapse Lists into DataFrames
+The results are currently in lists named for each metabolite. Here I will collapse each chemical class/sample into a dataframe with a column for the metabolite.
+```{r collapse list into dataframe}
+#Phthalates
+Phthalate_Results_Full_DF <- map_df(
+Phthalate_Results_Full,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+Phthalate_Results_Full_DF$EDC_Class <- c("Phthalates")
+Phthalate_Results_Full_DF$Sample <- c("Full Sample (N=712)")
+Phthalate_Results_Full_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", Phthalate_Results_Full_DF$miRNA))
+Phthalate_Results_Full_DF$Metabolite <- toupper(Phthalate_Results_Full_DF$Metabolite)
+colnames(Phthalate_Results_Full_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+Phthalate_Results_Female_DF <- map_df(
+Phthalate_Results_Female,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+Phthalate_Results_Female_DF$EDC_Class <- c("Phthalates")
+Phthalate_Results_Female_DF$Sample <- c("Female Sample (N=359)")
+Phthalate_Results_Female_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", Phthalate_Results_Female_DF$miRNA))
+Phthalate_Results_Female_DF$Metabolite <- toupper(Phthalate_Results_Female_DF$Metabolite)
+colnames(Phthalate_Results_Female_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+Phthalate_Results_Male_DF <- map_df(
+Phthalate_Results_Male,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+Phthalate_Results_Male_DF$EDC_Class <- c("Phthalates")
+Phthalate_Results_Male_DF$Sample <- c("Male Sample (N=353)")
+Phthalate_Results_Male_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", Phthalate_Results_Male_DF$miRNA))
+Phthalate_Results_Male_DF$Metabolite <- toupper(Phthalate_Results_Male_DF$Metabolite)
+colnames(Phthalate_Results_Male_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+
+#PAHs
+PAH_Results_Full_DF <- map_df(
+PAH_Results_Full,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+PAH_Results_Full_DF$EDC_Class <- c("PAHs")
+PAH_Results_Full_DF$Sample <- c("Full Sample (N=613)")
+PAH_Results_Full_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", PAH_Results_Full_DF$miRNA))
+PAH_Results_Full_DF$Metabolite <- toupper(PAH_Results_Full_DF$Metabolite)
+colnames(PAH_Results_Full_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+PAH_Results_Female_DF <- map_df(
+PAH_Results_Female,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+PAH_Results_Female_DF$EDC_Class <- c("PAHs")
+PAH_Results_Female_DF$Sample <- c("Female Sample (N=317)")
+PAH_Results_Female_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", PAH_Results_Female_DF$miRNA))
+PAH_Results_Female_DF$Metabolite <- toupper(PAH_Results_Female_DF$Metabolite)
+colnames(PAH_Results_Female_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+PAH_Results_Male_DF <- map_df(
+PAH_Results_Male,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+PAH_Results_Male_DF$EDC_Class <- c("PAHs")
+PAH_Results_Male_DF$Sample <- c("Male Sample (N=296)")
+PAH_Results_Male_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", PAH_Results_Male_DF$miRNA))
+PAH_Results_Male_DF$Metabolite <- toupper(PAH_Results_Male_DF$Metabolite)
+colnames(PAH_Results_Male_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+#OPEs
+OPE_Results_Full_DF <- map_df(
+OPE_Results_Full,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+OPE_Results_Full_DF$EDC_Class <- c("OPEs")
+OPE_Results_Full_DF$Sample <- c("Full Sample (N=712)")
+OPE_Results_Full_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", OPE_Results_Full_DF$miRNA))
+OPE_Results_Full_DF$Metabolite <- toupper(OPE_Results_Full_DF$Metabolite)
+colnames(OPE_Results_Full_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+OPE_Results_Female_DF <- map_df(
+OPE_Results_Female,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+OPE_Results_Female_DF$EDC_Class <- c("OPEs")
+OPE_Results_Female_DF$Sample <- c("Female Sample (N=359)")
+OPE_Results_Female_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", OPE_Results_Female_DF$miRNA))
+OPE_Results_Female_DF$Metabolite <- toupper(OPE_Results_Female_DF$Metabolite)
+colnames(OPE_Results_Female_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+OPE_Results_Male_DF <- map_df(
+OPE_Results_Male,
+  ~ .x %>%
+      rownames_to_column(var = "miRNA") %>%
+      as.data.frame(),
+  .id = "Metabolite"
+)
+OPE_Results_Male_DF$EDC_Class <- c("OPEs")
+OPE_Results_Male_DF$Sample <- c("Male Sample (N=353)")
+OPE_Results_Male_DF$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", OPE_Results_Male_DF$miRNA))
+OPE_Results_Male_DF$Metabolite <- toupper(OPE_Results_Male_DF$Metabolite)
+colnames(OPE_Results_Male_DF) <- c("Metabolite", "miRNA", "Effect Estimate", "Avg logCPM", "t", "P-Value", "FDR", "B", "EDC Class", "Sample")
+
+```
+
+### Clean up PAH metabolite Names
+The PAH metabolites have a PAH_ prefix in front of them. We'll remove that here. 
+```{r PAH name clean-up}
+#PAHs
+PAH_Results_Full_DF$Metabolite <- sub("^PAH_", "", PAH_Results_Full_DF$Metabolite)
+PAH_Results_Male_DF$Metabolite <- sub("^PAH_", "", PAH_Results_Male_DF$Metabolite)
+PAH_Results_Female_DF$Metabolite <- sub("^PAH_", "", PAH_Results_Female_DF$Metabolite)
+```
+
+
+### Save DataFrames as excel tabs
+```{r save into excel sheet}
+SuppTable_List <- list(
+  "Phthalate-Full Sample" = Phthalate_Results_Full_DF,
+  "Phthalate-Female Sample"= Phthalate_Results_Female_DF,
+  "Phthalate-Male Sample" = Phthalate_Results_Male_DF, 
+  "OPE-Full Sample" = OPE_Results_Full_DF,
+  "OPE-Female Sample" = OPE_Results_Female_DF,
+  "OPE-Male Sample" = OPE_Results_Male_DF, 
+  "PAH-Full Sample" = PAH_Results_Full_DF,
+  "PAH-Female Sample" = PAH_Results_Female_DF,
+  "PAH-Male Sample" = PAH_Results_Male_DF
+)
+
+#write_xlsx(SuppTable_List, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/IndividualMetabolites_AllResults_SupplementalTable_041526.xlsx")
+```
+
+

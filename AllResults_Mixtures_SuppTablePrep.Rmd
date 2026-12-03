@@ -1,0 +1,381 @@
+---
+title: "AllResults_SuppTable_Organization"
+author: "Samantha Lapehn"
+date: "2026-04-16"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## EDC + miRNAs: All Results-Mixtures Analyses- Supp Table Organization
+
+In this file- I'll be organizing the full results from the EDC + miRNA project to use for a large supplemental table. This version will combine the full results of each of the mixtures analyses.
+
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(writexl)
+```
+
+### Load Data
+Loading Full results of mixture analyses in full and sex-stratified samples for Phthalates, PAHs, OPEs, and All EDCs.
+```{r load data}
+#Phthalates
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/Phthalate_QGComp_Results_051725.Rdata")
+Phthalate_Full_List <- ewas_qgcomp_fit.boot_Phthalate
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/Male_Phthalate_QGComp_Results_051825.Rdata")
+Phthalate_Male_List <- ewas_qgcomp_fit.boot_Phthalate
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/Female_Phthalate_QGComp_Results_051825.Rdata")
+Phthalate_Female_List <- ewas_qgcomp_fit.boot_Phthalate
+
+#OPEs
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_QGComp_Results_032825.Rdata")
+OPE_Full_List <- ewas_qgcomp_fit.boot_OPE
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/Male_OPE_QGComp_Results_032925.Rdata")
+OPE_Male_List <- ewas_qgcomp_fit.boot_OPE
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/Female_OPE_QGComp_Results_032925.Rdata")
+OPE_Female_List <- ewas_qgcomp_fit.boot_OPE
+
+#PAHs
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/PAH_QGComp_Results_N613_050225.Rdata")
+PAH_Full_List <- ewas_qgcomp_fit.boot
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/PAH_QGComp_Results_Male_N296_051625.Rdata")
+PAH_Male_List <- ewas_qgcomp_fit.boot
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/PAH_QGComp_Results_Female_N317_051625.Rdata")
+PAH_Female_List <- ewas_qgcomp_fit.boot
+
+#All EDCs
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_N613_050225.Rdata")
+AllEDC_Full_List <- ewas_qgcomp_fit.boot
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_Male_N269_051725.Rdata")
+AllEDC_Male_List <- ewas_qgcomp_fit.boot
+
+load("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_Female_N317_051725.Rdata")
+AllEDC_Female_List <- ewas_qgcomp_fit.boot
+
+#Remove the generic object name
+rm(ewas_qgcomp_fit.boot, ewas_qgcomp_fit.boot_OPE, ewas_qgcomp_fit.boot_Phthalate)
+```
+
+### Split Results and Comp Effects
+The results are stored in a list with the statistical results in one dataframe and the compositional contributions of individual metabolites in a separate dataframe. Here I will separate these to then reorganize for combining. 
+```{r split lists}
+#Phthalates
+Phthalate_Results_Full <- Phthalate_Full_List$results
+Phthalate_CompEffects_Full <- Phthalate_Full_List$component_effects
+
+Phthalate_Results_Male <- Phthalate_Male_List$results
+Phthalate_CompEffects_Male <- Phthalate_Male_List$component_effects
+
+Phthalate_Results_Female <- Phthalate_Female_List$results
+Phthalate_CompEffects_Female <- Phthalate_Female_List$component_effects
+
+#OPEs
+OPE_Results_Full <- OPE_Full_List$results
+OPE_CompEffects_Full <- OPE_Full_List$component_effects
+
+OPE_Results_Male <- OPE_Male_List$results
+OPE_CompEffects_Male <- OPE_Male_List$component_effects
+
+OPE_Results_Female <- OPE_Female_List$results
+OPE_CompEffects_Female <- OPE_Female_List$component_effects
+
+#PAHs
+PAH_Results_Full <- PAH_Full_List$results
+PAH_CompEffects_Full <- PAH_Full_List$component_effects
+
+PAH_Results_Male <- PAH_Male_List$results
+PAH_CompEffects_Male <- PAH_Male_List$component_effects
+
+PAH_Results_Female <- PAH_Female_List$results
+PAH_CompEffects_Female <- PAH_Female_List$component_effects
+
+#All EDC
+AllEDC_Results_Full <- AllEDC_Full_List$results
+AllEDC_CompEffects_Full <- AllEDC_Full_List$component_effects
+
+AllEDC_Results_Male <- AllEDC_Male_List$results
+AllEDC_CompEffects_Male <- AllEDC_Male_List$component_effects
+
+AllEDC_Results_Female <- AllEDC_Female_List$results
+AllEDC_CompEffects_Female <- AllEDC_Female_List$component_effects
+
+```
+
+### Restructure Component Effects DataFrames
+The component effects dataframes need to be pivoted so that there are columns for each mixture component and one row for each miRNA. Then these data can be combined with the statistical results. 
+```{r}
+#Phthalates
+Phthalate_CompEffects_Full_Wide <- Phthalate_CompEffects_Full %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(Phthalate_CompEffects_Full_Wide) <- toupper(colnames(Phthalate_CompEffects_Full_Wide))
+colnames(Phthalate_CompEffects_Full_Wide)[1] <- "miRNA"
+
+Phthalate_CompEffects_Male_Wide <- Phthalate_CompEffects_Male %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(Phthalate_CompEffects_Male_Wide) <- toupper(colnames(Phthalate_CompEffects_Male_Wide))
+colnames(Phthalate_CompEffects_Male_Wide)[1] <- "miRNA"
+
+Phthalate_CompEffects_Female_Wide <- Phthalate_CompEffects_Female %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(Phthalate_CompEffects_Female_Wide) <- toupper(colnames(Phthalate_CompEffects_Female_Wide))
+colnames(Phthalate_CompEffects_Female_Wide)[1] <- "miRNA"
+
+#OPEs
+OPE_CompEffects_Full_Wide <- OPE_CompEffects_Full %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(OPE_CompEffects_Full_Wide) <- toupper(colnames(OPE_CompEffects_Full_Wide))
+colnames(OPE_CompEffects_Full_Wide)[1] <- "miRNA"
+
+OPE_CompEffects_Male_Wide <- OPE_CompEffects_Male %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(OPE_CompEffects_Male_Wide) <- toupper(colnames(OPE_CompEffects_Male_Wide))
+colnames(OPE_CompEffects_Male_Wide)[1] <- "miRNA"
+
+OPE_CompEffects_Female_Wide <- OPE_CompEffects_Female %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(OPE_CompEffects_Female_Wide) <- toupper(colnames(OPE_CompEffects_Female_Wide))
+colnames(OPE_CompEffects_Female_Wide)[1] <- "miRNA"
+
+#PAHs
+PAH_CompEffects_Full_Wide <- PAH_CompEffects_Full %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(PAH_CompEffects_Full_Wide) <- toupper(colnames(PAH_CompEffects_Full_Wide))
+colnames(PAH_CompEffects_Full_Wide)[1] <- "miRNA"
+
+PAH_CompEffects_Male_Wide <- PAH_CompEffects_Male %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(PAH_CompEffects_Male_Wide) <- toupper(colnames(PAH_CompEffects_Male_Wide))
+colnames(PAH_CompEffects_Male_Wide)[1] <- "miRNA"
+
+PAH_CompEffects_Female_Wide <- PAH_CompEffects_Female %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(PAH_CompEffects_Female_Wide) <- toupper(colnames(PAH_CompEffects_Female_Wide))
+colnames(PAH_CompEffects_Female_Wide)[1] <- "miRNA"
+
+# All EDC
+AllEDC_CompEffects_Full_Wide <- AllEDC_CompEffects_Full %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(AllEDC_CompEffects_Full_Wide) <- toupper(colnames(AllEDC_CompEffects_Full_Wide))
+colnames(AllEDC_CompEffects_Full_Wide)[1] <- "miRNA"
+
+AllEDC_CompEffects_Male_Wide <- AllEDC_CompEffects_Male %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(AllEDC_CompEffects_Male_Wide) <- toupper(colnames(AllEDC_CompEffects_Male_Wide))
+colnames(AllEDC_CompEffects_Male_Wide)[1] <- "miRNA"
+
+AllEDC_CompEffects_Female_Wide <- AllEDC_CompEffects_Female %>%
+  pivot_wider(
+    id_cols = probeID,
+    names_from = component,
+    values_from = weight
+  )
+colnames(AllEDC_CompEffects_Female_Wide) <- toupper(colnames(AllEDC_CompEffects_Female_Wide))
+colnames(AllEDC_CompEffects_Female_Wide)[1] <- "miRNA"
+
+```
+
+### Clean PAH Metabolite Names
+Here I will clean up the PAH metabolite names to remove the PAH_ prefix- this affects PAH analyses and All EDC analyses
+```{r PAH clean-up}
+#PAHs
+names(PAH_CompEffects_Full_Wide) <- sub("^PAH_", "", names(PAH_CompEffects_Full_Wide))
+names(PAH_CompEffects_Male_Wide) <- sub("^PAH_", "", names(PAH_CompEffects_Male_Wide))
+names(PAH_CompEffects_Female_Wide) <- sub("^PAH_", "", names(PAH_CompEffects_Female_Wide))
+
+#All EDCs
+names(AllEDC_CompEffects_Full_Wide) <- sub("^AllEDC_", "", names(AllEDC_CompEffects_Full_Wide))
+names(AllEDC_CompEffects_Male_Wide) <- sub("^AllEDC_", "", names(AllEDC_CompEffects_Male_Wide))
+names(AllEDC_CompEffects_Female_Wide) <- sub("^AllEDC_", "", names(AllEDC_CompEffects_Female_Wide))
+
+```
+
+
+### Fix some formatting in Results
+Need to update column names and add FDR
+```{r update results col names}
+#Phthalates
+Phthalate_Results_Full$FDR <- p.adjust(Phthalate_Results_Full$pval, method="BH")
+Phthalate_Results_Full$EDC_Class <- c("Phthalate")
+Phthalate_Results_Full$Sample <- c("Full Sample N=712")
+colnames(Phthalate_Results_Full) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+Phthalate_Results_Male$FDR <- p.adjust(Phthalate_Results_Male$pval, method="BH")
+Phthalate_Results_Male$EDC_Class <- c("Phthalate")
+Phthalate_Results_Male$Sample <- c("Male Sample N=353")
+colnames(Phthalate_Results_Male) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+Phthalate_Results_Female$FDR <- p.adjust(Phthalate_Results_Female$pval, method="BH")
+Phthalate_Results_Female$EDC_Class <- c("Phthalate")
+Phthalate_Results_Female$Sample <- c("Female Sample N=359")
+colnames(Phthalate_Results_Female) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+#OPEs
+OPE_Results_Full$FDR <- p.adjust(OPE_Results_Full$pval, method="BH")
+OPE_Results_Full$EDC_Class <- c("OPE")
+OPE_Results_Full$Sample <- c("Full Sample N=712")
+colnames(OPE_Results_Full) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+OPE_Results_Male$FDR <- p.adjust(OPE_Results_Male$pval, method="BH")
+OPE_Results_Male$EDC_Class <- c("OPE")
+OPE_Results_Male$Sample <- c("Male Sample N=353")
+colnames(OPE_Results_Male) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+OPE_Results_Female$FDR <- p.adjust(OPE_Results_Female$pval, method="BH")
+OPE_Results_Female$EDC_Class <- c("OPE")
+OPE_Results_Female$Sample <- c("Female Sample N=359")
+colnames(OPE_Results_Female) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+#PAHs
+PAH_Results_Full$FDR <- p.adjust(PAH_Results_Full$pval, method="BH")
+PAH_Results_Full$EDC_Class <- c("PAH")
+PAH_Results_Full$Sample <- c("Full Sample N=613")
+colnames(PAH_Results_Full) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+PAH_Results_Male$FDR <- p.adjust(PAH_Results_Male$pval, method="BH")
+PAH_Results_Male$EDC_Class <- c("PAH")
+PAH_Results_Male$Sample <- c("Male Sample N=296")
+colnames(PAH_Results_Male) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+PAH_Results_Female$FDR <- p.adjust(PAH_Results_Female$pval, method="BH")
+PAH_Results_Female$EDC_Class <- c("PAH")
+PAH_Results_Female$Sample <- c("Female Sample N=317")
+colnames(PAH_Results_Female) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+#All EDCs
+AllEDC_Results_Full$FDR <- p.adjust(AllEDC_Results_Full$pval, method="BH")
+AllEDC_Results_Full$EDC_Class <- c("All EDC Mixture")
+AllEDC_Results_Full$Sample <- c("Full Sample N=613")
+colnames(AllEDC_Results_Full) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+AllEDC_Results_Male$FDR <- p.adjust(AllEDC_Results_Male$pval, method="BH")
+AllEDC_Results_Male$EDC_Class <- c("All EDC Mixture")
+AllEDC_Results_Male$Sample <- c("Male Sample N=296")
+colnames(AllEDC_Results_Male) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+
+AllEDC_Results_Female$FDR <- p.adjust(AllEDC_Results_Female$pval, method="BH")
+AllEDC_Results_Female$EDC_Class <- c("All EDC Mixture")
+AllEDC_Results_Female$Sample <- c("Female Sample N=317")
+colnames(AllEDC_Results_Female) <- c("miRNA", "Effect Estimate", "Standard Error", "CI_Low", "CI_High", "p-Value", "t-Value", "FDR", "EDC Class", "Sample")
+```
+
+### Combine Results and Comp Effects
+Now we will combine the results and comp effects into one dataframe and also update the miRNA annotation to remove the hsa prefix and replace . with -
+```{r Combine}
+#Phthalates
+Phthalate_Combined_Full <- inner_join(Phthalate_Results_Full, Phthalate_CompEffects_Full_Wide, by=c("miRNA"))
+Phthalate_Combined_Full$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", Phthalate_Combined_Full$miRNA))
+
+Phthalate_Combined_Male <- inner_join(Phthalate_Results_Male, Phthalate_CompEffects_Male_Wide, by=c("miRNA"))
+Phthalate_Combined_Male$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", Phthalate_Combined_Male$miRNA))
+
+Phthalate_Combined_Female <- inner_join(Phthalate_Results_Female, Phthalate_CompEffects_Female_Wide, by=c("miRNA"))
+Phthalate_Combined_Female$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", Phthalate_Combined_Female$miRNA))
+
+#OPEs
+OPE_Combined_Full <- inner_join(OPE_Results_Full, OPE_CompEffects_Full_Wide, by=c("miRNA"))
+OPE_Combined_Full$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", OPE_Combined_Full$miRNA))
+
+OPE_Combined_Male <- inner_join(OPE_Results_Male, OPE_CompEffects_Male_Wide, by=c("miRNA"))
+OPE_Combined_Male$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", OPE_Combined_Male$miRNA))
+
+OPE_Combined_Female <- inner_join(OPE_Results_Female, OPE_CompEffects_Female_Wide, by=c("miRNA"))
+OPE_Combined_Female$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", OPE_Combined_Female$miRNA))
+
+#PAHs
+PAH_Combined_Full <- inner_join(PAH_Results_Full, PAH_CompEffects_Full_Wide, by=c("miRNA"))
+PAH_Combined_Full$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", PAH_Combined_Full$miRNA))
+
+PAH_Combined_Male <- inner_join(PAH_Results_Male, PAH_CompEffects_Male_Wide, by=c("miRNA"))
+PAH_Combined_Male$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", PAH_Combined_Male$miRNA))
+
+PAH_Combined_Female <- inner_join(PAH_Results_Female, PAH_CompEffects_Female_Wide, by=c("miRNA"))
+PAH_Combined_Female$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", PAH_Combined_Female$miRNA))
+
+#All EDC
+AllEDC_Combined_Full <- inner_join(AllEDC_Results_Full, AllEDC_CompEffects_Full_Wide, by=c("miRNA"))
+AllEDC_Combined_Full$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", AllEDC_Combined_Full$miRNA))
+
+AllEDC_Combined_Male <- inner_join(AllEDC_Results_Male, AllEDC_CompEffects_Male_Wide, by=c("miRNA"))
+AllEDC_Combined_Male$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", AllEDC_Combined_Male$miRNA))
+
+AllEDC_Combined_Female <- inner_join(AllEDC_Results_Female, AllEDC_CompEffects_Female_Wide, by=c("miRNA"))
+AllEDC_Combined_Female$miRNA <- gsub("\\.", "-", sub("^hsa\\.", "", AllEDC_Combined_Female$miRNA))
+
+```
+
+### Save DataFrames as excel tabs
+```{r save into excel sheet}
+SuppTable_List <- list(
+  "Phthalate-Full Sample" = Phthalate_Combined_Full,
+  "Phthalate-Female Sample" = Phthalate_Combined_Female,
+  "Phthalate-Male Sample" = Phthalate_Combined_Male, 
+  "OPE-Full Sample" = OPE_Combined_Full,
+  "OPE-Female Sample" = OPE_Combined_Female,
+  "OPE-Male Sample"= OPE_Combined_Male, 
+  "PAH-Full Sample" = PAH_Combined_Full,
+  "PAH-Female Sample" = PAH_Combined_Female,
+  "PAH-Male Sample" = PAH_Combined_Male, 
+  "AllEDC-Full Sample" = AllEDC_Combined_Full,
+  "AllEDC-Female Sample" = AllEDC_Combined_Female,
+  "AllEDC-Male Sample" = AllEDC_Combined_Male 
+)
+
+#write_xlsx(SuppTable_List, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/QGCompMixtures_AllResults_SupplementalTable_041626.xlsx")
+```
+
+

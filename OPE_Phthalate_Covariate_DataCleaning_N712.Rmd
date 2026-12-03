@@ -1,0 +1,901 @@
+---
+title: "EDC_and_Covariate_Preprocessing_OPEs_Phthalates"
+author: "Samantha Lapehn"
+date: "2024-08-23"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## EDC and Covariate Preprocessing- with Geometric Mean
+This code performs the EDC and covariate cleaning the for EDC and placental microRNA expression study using CANDLE data. Preparation of the microRNA data is in a separate file. PAH data and covariate cleaning is also in a separate file as there were fewer samples with PAH data compared to OPEs/Phthalates.
+
+OPEs have a single timepoint of measurement, whereas phthalates have up to two visits. Participants with more than one phthalate measurement will have their concentrations combined by geometric mean.
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(corrplot)
+library(stats)
+library(ggvenn)
+```
+
+### Load Exposure and Covariate Data
+```{r load data}
+
+OPEs_and_Covariates <-read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/Exposures_Covariates/OPE_data.csv")
+  
+Phthalates_and_Covariates <-read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/Exposures_Covariates/phthalates_9Apr2020.csv")
+```
+
+### Load sncRNA data
+Loading this data so that we can filter to only participants that have microRNA sequencing data. Note this data is not processed yet and this is only being used for pathways_id
+```{r sncRNA load}
+sncRNA <- readRDS(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/CANDLE_miRNA_073024copy/RawData/all_mirs_20240718.Rds")
+rownames(sncRNA) <- sncRNA$Name
+sncRNA <- sncRNA %>% 
+  dplyr::select(-Name)
+sncRNA_pathwaysID <- colnames(sncRNA)
+
+#Load Batch 1 to use as a reference
+sncRNA_B1 <- readRDS(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/CANDLE_miRNA_073024copy/RawData/batch_one_mirs_20240718.Rds")
+sncRNA_B1 <- sncRNA_B1 %>%
+  dplyr::select(-Name)
+```
+
+### Create sncRNA batch variable
+The RNAseq was performed in two batches which we will adjust for in our linear models. Here I am creating a "batch" variable that reflects which samples came from which batch.
+```{r batch var create}
+B1_IDs <- colnames(sncRNA_B1)
+All_IDs <- colnames(sncRNA)
+
+Batch1 <- data.frame(B1_IDs)
+
+All <- data.frame(All_IDs)
+
+Batch2 <- anti_join(All, Batch1, by=c("All_IDs"="B1_IDs"))
+
+B1 <- rep(c(1), times=383)
+B2 <- rep(c(2), times=382)
+
+Batch1 <- cbind(Batch1, B1)
+Batch2 <-cbind(Batch2, B2)
+
+colnames(Batch1) <- c("pathways_id", "sncRNA_batch")
+colnames(Batch2) <- c("pathways_id", "sncRNA_batch")
+
+sncRNA_Batch <- rbind(Batch1, Batch2)
+sncRNA_Batch$sncRNA_batch <- as.factor(sncRNA_Batch$sncRNA_batch)
+
+summary(sncRNA_Batch$sncRNA_batch)
+
+#Save batch variable if needed for future sncRNA analyses
+#write.csv(sncRNA_Batch, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/sncRNA_Batches.csv")
+```
+
+### Filter Exposure and Covariate Data for sncRNA participants
+Here I am filtering to only include participants that have exposure/covariate data and sncRNAseq data
+```{r filter sncRNA participants}
+
+OPEs_and_Covariates_sncRNA <- OPEs_and_Covariates %>%
+  dplyr::filter(pathways_id %in% sncRNA_pathwaysID)
+
+Phthalates_and_Covariates_sncRNA <- Phthalates_and_Covariates %>%
+  dplyr::filter(pathways_id %in% sncRNA_pathwaysID)
+```
+
+### Work on Smoking Variable
+Creating a smoking composite variable here that takes into account whether at least one of the following is true for a participant self-reported smoking or cotinine at any time point
+```{r smoking var}
+
+OPE_SmokingVars <- OPEs_and_Covariates_sncRNA %>%
+dplyr::select(pathways_id, h_m_enroll_smoke, cotinine_m1, cotinine_yn_m1, cotinine_lod_m1, cotinine_yn_m2)
+
+OPE_SmokingVars$Smoking_Sum <- OPE_SmokingVars$cotinine_yn_m1 + OPE_SmokingVars$cotinine_yn_m2 + OPE_SmokingVars$h_m_enroll_smoke
+
+OPE_SmokingVars$FactorSum <- as.factor(OPE_SmokingVars$Smoking_Sum)
+summary(OPE_SmokingVars$FactorSum)
+
+OPE_SmokingVars$Smoking_Composite<-recode(OPE_SmokingVars$Smoking_Sum, '0'="0", '1'="1", '2'="1", '3'="1", 'NA'="NA")
+OPE_SmokingVars$Smoking_Composite <- as.factor(OPE_SmokingVars$Smoking_Composite)
+summary(OPE_SmokingVars$Smoking_Composite)
+
+SmokingFinal <- OPE_SmokingVars %>%
+dplyr::select(pathways_id, Smoking_Composite)
+```
+
+### Pull Covariates
+Here I am pulling the covariates that I intend to adjust for in our linear models and covariates that would be helpful for Table 1 (birth year, birth gestational age)
+```{r pull covariates}
+
+OPE_Covars <-OPEs_and_Covariates_sncRNA %>%
+dplyr::select(pathways_id, h_c_sex, h_firstborn, h_birth_gestage, h_m_prepreg_bmi, h_m_race, h_m_enroll_educ, h_m_delivery_age, cg_labor_type, h_del_method, h_placental_abrupt,  child_birth_year)
+
+#Phthalates don't have any covariates besides specific gravity in that file
+```
+
+### Specific Gravity
+Specific gravity will be adjusted for in the model, but need to get the variables in teh appropriate format. Since the times of collection are different by exposure class there will be a separate SG for each chemical group. Phthalate SG will be a geometric mean of the m1 and m2 visits.
+```{r SG}
+
+OPE_SG_m1 <- OPEs_and_Covariates %>%
+dplyr::select(pathways_id,ofpr_sg_m1)
+OPE_SG_m1<-na.omit(OPE_SG_m1)
+colnames(OPE_SG_m1) <- c("pathways_id", "OPE_SG")
+
+OPE_SG_m2 <- OPEs_and_Covariates %>%
+dplyr::select(pathways_id,ofpr_sg_m2)
+OPE_SG_m2<-na.omit(OPE_SG_m2)
+colnames(OPE_SG_m2) <- c("pathways_id", "OPE_SG")
+
+OPE_SG <- rbind(OPE_SG_m1, OPE_SG_m2)
+
+Phthalate_SG <- Phthalates_and_Covariates %>%
+  dplyr::select(pathways_id, contact_type, sg)
+
+Phthalate_SG_m1 <- Phthalate_SG %>%
+  dplyr::filter(contact_type=="m1") %>%
+  dplyr::select(-contact_type)
+colnames(Phthalate_SG_m1) <- c("pathways_id", "SG_m1")
+Phthalate_SG_m1 <- na.omit(Phthalate_SG_m1)
+
+Phthalate_SG_m2 <- Phthalate_SG %>%
+  dplyr::filter(contact_type=="m2") %>%
+  dplyr::select(-contact_type)
+colnames(Phthalate_SG_m2) <- c("pathways_id", "SG_m2")
+Phthalate_SG_m2 <- na.omit(Phthalate_SG_m2)
+
+Phthalate_SG_Combine <- inner_join(Phthalate_SG_m1, Phthalate_SG_m2, by=c("pathways_id"))
+
+Phthalate_SG_Combine$Phthalate_Avg_SG <- sqrt((Phthalate_SG_Combine$SG_m1 * Phthalate_SG_Combine$SG_m2))
+
+SpecificGravity <-inner_join(OPE_SG, Phthalate_SG_Combine, by=c("pathways_id"))
+
+SpecificGravity <-SpecificGravity %>%
+  dplyr::select(-SG_m1, -SG_m2)
+
+
+```
+
+### Join Covariates
+Combining covariates across exposure categories and the new batch and smoking variables
+```{r join covariates}
+Covars_Combined <- full_join(OPE_Covars, SmokingFinal)
+Covars_Combined <- full_join(Covars_Combined, sncRNA_Batch)
+#Specific gravity hasn't been filtered for sncRNA seq data so using an inner_join here
+Covars_Combined <- inner_join(Covars_Combined, SpecificGravity)
+```
+
+### Filter Covariates
+Remove entries that are NA in order to have complete covariates for all participants
+```{r filter covariates}
+Covars_Complete <- na.omit(Covars_Combined)
+```
+
+### Recode maternal race
+Changing maternal race from detailed categorical to just Black, white, and other categories
+```{r mat race recode}
+Covars_Complete$h_m_race <- as.factor(Covars_Complete$h_m_race)
+
+summary(Covars_Complete$h_m_race)
+
+Covars_Complete$MatRaceRecode<-recode(Covars_Complete$h_m_race, '1'="1", '2'="2", '3'="3", '6'="3", '7'="3")
+
+Covars_Complete$MatRaceRecode <- as.factor(Covars_Complete$MatRaceRecode)
+
+summary(Covars_Complete$MatRaceRecode)
+```
+
+### Recode maternal education
+Recoding maternal education from categorical to binary (high school or less/college or more)
+```{r recode mat educ}
+Covars_Complete$h_m_enroll_educ <- as.factor(Covars_Complete$h_m_enroll_educ)
+
+summary(Covars_Complete$h_m_enroll_educ)
+
+Covars_Complete$MatEducRecode<-recode(Covars_Complete$h_m_enroll_educ, '1'="1", '2'="1", '3'="2", '4'="2")
+
+Covars_Complete$MatEducRecode <- as.factor(Covars_Complete$MatEducRecode)
+
+summary(Covars_Complete$MatEducRecode)
+
+```
+
+### Recode labor status
+Recoding labor status from categorical to binary (yes or no labor)
+```{r labor status recode}
+Covars_Complete$cg_labor_type <- as.factor(Covars_Complete$cg_labor_type)
+
+summary(Covars_Complete$cg_labor_type)
+
+Covars_Complete$LaborRecode<-recode(Covars_Complete$cg_labor_type, '1'="1", '2'="1", '3'="1", '4'="2")
+
+Covars_Complete$LaborRecode <- as.factor(Covars_Complete$LaborRecode)
+
+summary(Covars_Complete$LaborRecode)
+```
+
+### Remove previous versions 
+remove previous versions of these recoded variables
+```{r remove previous versions}
+
+Covars_Complete <- Covars_Complete %>%
+dplyr::select(-h_m_race, -h_m_enroll_educ, -cg_labor_type)
+
+```
+
+### Pull Exposure Data
+``` {r pull exposures}
+
+OPEs <- OPEs_and_Covariates_sncRNA %>%
+  dplyr::select(-site, -cohort, -h_c_sex, -h_firstborn, -h_birth_gestage, -h_m_prepreg_bmi, -h_m_race,-h_m_enroll_educ, -h_m_delivery_age,   -h_m_alcohol_prenatal,  -h_m_enroll_smoke, -cg_labor_type, -h_del_method,  -h_placental_abrupt, -h_gravidity, -child_birth_year, -cotinine_m1, -cotinine_yn_m1, -cotinine_lod_m1, -cotinine_yn_m2, -m1_sg, -m2_sg)
+
+Phthalates <- Phthalates_and_Covariates_sncRNA %>%
+  dplyr::select(-cohort_id, -batch, -sg, -sg_median)
+```
+
+### Filter Exposure Data for Complete Covariates
+Only retaining participants that have complete covariate data avialable
+```{r filter exposures complete covars}
+CompleteCovarsID <- Covars_Complete$pathways_id
+
+OPEs_CompleteCovars <- OPEs %>%
+  dplyr::filter(pathways_id %in% CompleteCovarsID)
+
+Phthalates_CompleteCovars <- Phthalates %>%
+  dplyr::filter(pathways_id %in% CompleteCovarsID)
+
+#There are thirteen phthalates participants that do not have GA at collection. Going to remove them here
+noGA <- c("c0005119", "c0005443", "c0005597", "c0005611", "c0005630", "c0005623", "c0005695", "c0005716", "c0005835", "c0006125", "c0006128", "c0006059", "c0005773")
+Phthalates_CompleteCovars <- Phthalates_CompleteCovars %>%
+  dplyr::filter(!(pathways_id %in% noGA))
+```
+
+### Organize OPE Exposure Data
+Need to determine percent above LOD to select which OPE will be included then create new dataframes of raw and log-transformed values
+```{r OPE organize}
+OPE_lods <- OPEs_CompleteCovars %>%
+  dplyr::select(pathways_id, contains("lod"))
+rownames(OPE_lods) <- OPE_lods$pathways_id
+OPE_lods <- OPE_lods %>%
+  dplyr::select(-pathways_id, -contains("m3"))
+#removing m3 columns because there aren't any measurements then
+
+#Split dataframes based on visit
+
+OPE_lod_m1 <- OPE_lods %>%
+  dplyr::select(contains("m1"))
+
+OPE_lod_m2 <- OPE_lods %>%
+  dplyr::select(contains("m2"))
+
+# Remove NAs from each visit dataframe
+ OPE_lod_m1_complete <- na.omit(OPE_lod_m1)
+ OPE_lod_m1_complete$pathways_id <- rownames(OPE_lod_m1_complete)
+ OPE_lod_m2_complete <- na.omit(OPE_lod_m2)
+  OPE_lod_m2_complete$pathways_id <- rownames(OPE_lod_m2_complete)
+  
+ #Recombine using full join
+ OPE_lods_complete <- full_join(OPE_lod_m1_complete, OPE_lod_m2_complete)
+ 
+ #Change all NAs to 0 (this will allow us to sum the variables into a single OPE column)
+OPE_lods_complete[is.na(OPE_lods_complete)] <- 0
+
+#Sum the M1 and M2 lods to create a composite LOD variable for each OPE metabolite
+OPE_lods_complete$dep_lod <- OPE_lods_complete$dep_lod_m1 + OPE_lods_complete$dep_lod_m2
+OPE_lods_complete$dprp_lod <- OPE_lods_complete$dprp_lod_m1 + OPE_lods_complete$dprp_lod_m2
+OPE_lods_complete$dbup_dibp_lod <- OPE_lods_complete$dbup_dibp_lod_m1 + OPE_lods_complete$dbup_dibp_lod_m2
+OPE_lods_complete$bboep_lod <- OPE_lods_complete$bboep_lod_m1 + OPE_lods_complete$bboep_lod_m2
+OPE_lods_complete$behp_lod <- OPE_lods_complete$behp_lod_m1 + OPE_lods_complete$behp_lod_m2
+OPE_lods_complete$bcetp_lod <- OPE_lods_complete$bcetp_lod_m1 + OPE_lods_complete$bcetp_lod_m2
+OPE_lods_complete$bcpp_lod <- OPE_lods_complete$bcpp_lod_m1 + OPE_lods_complete$bcpp_lod_m2
+OPE_lods_complete$bdcpp_lod <- OPE_lods_complete$bdcpp_lod_m1 + OPE_lods_complete$bdcpp_lod_m2
+OPE_lods_complete$dphp_lod <- OPE_lods_complete$dphp_lod_m1 + OPE_lods_complete$dphp_lod_m2
+OPE_lods_complete$bmpp_lod <- OPE_lods_complete$bmpp_lod_m1 + OPE_lods_complete$bmpp_lod_m2
+
+#Select new lod variables
+OPE_combinedLOD_complete <- OPE_lods_complete %>%
+  dplyr::select(pathways_id,dep_lod, dprp_lod, dbup_dibp_lod, bboep_lod, behp_lod, bcetp_lod, bcpp_lod, bdcpp_lod, dphp_lod, bmpp_lod)
+rownames(OPE_combinedLOD_complete) <- OPE_combinedLOD_complete$pathways_id
+OPE_combinedLOD_complete <- OPE_combinedLOD_complete %>%
+  dplyr::select(-pathways_id)
+
+#Change to factors
+OPE_lod_names <- colnames(OPE_combinedLOD_complete)
+OPE_combinedLOD_complete[OPE_lod_names] <- lapply(OPE_combinedLOD_complete[OPE_lod_names], factor)
+
+#Summarize the number of samples above the LOD
+
+summary(OPE_combinedLOD_complete)
+
+OPE_complete_ids <- rownames(OPE_combinedLOD_complete)
+
+#70% of 723 is 506.1 which will be the cutoff for downstream analyis
+#The following OPEs meet this threshold: DEP, DBUP_DIBP, BCETP, BDCPP, DPHP
+
+#Filter original OPE data frame for only the columns of the OPEs above the threshold into two dataframes (one m1 and one m2)
+
+OPE_M1 <- OPEs_CompleteCovars %>%
+  dplyr::select(pathways_id, dep_m1, dphp_m1, dbup_dibp_m1, bcetp_m1, bdcpp_m1)
+
+OPE_M2 <-OPEs_CompleteCovars %>%
+  dplyr::select(pathways_id, dep_m2, dphp_m2, dbup_dibp_m2, bcetp_m2, bdcpp_m2)
+
+#Change NAs to 0s in the separate dataframes- this will allow us to sum them to create one combined variable
+
+OPE_M1[is.na(OPE_M1)] <- 0
+OPE_M2[is.na(OPE_M2)] <- 0
+
+#Combine the separate dataframes
+OPE_M1_M2 <- full_join(OPE_M1, OPE_M2)
+
+#Create a new combined m1/m2 variable that is the sum of individual variables
+OPE_M1_M2$dep <- OPE_M1_M2$dep_m1 + OPE_M1_M2$dep_m2
+OPE_M1_M2$dbup_dibp <- OPE_M1_M2$dbup_dibp_m1 + OPE_M1_M2$dbup_dibp_m2
+OPE_M1_M2$bcetp <- OPE_M1_M2$bcetp_m1 + OPE_M1_M2$bcetp_m2
+OPE_M1_M2$bdcpp <- OPE_M1_M2$bdcpp_m1 + OPE_M1_M2$bdcpp_m2
+OPE_M1_M2$dphp <- OPE_M1_M2$dphp_m1 + OPE_M1_M2$dphp_m2
+
+#Filter for only the new combined variables
+OPEs_Clean <- OPE_M1_M2 %>%
+  dplyr::select(pathways_id, dep, dbup_dibp, bcetp, bdcpp, dphp)
+
+rownames(OPEs_Clean) <- OPEs_Clean$pathways_id
+OPEs_Clean <- OPEs_Clean %>%
+  dplyr::select(-pathways_id)
+
+#Final OPE Data: 5 metabolites with 723 participants that have complete covariates and sncRNA data
+```
+
+
+### Organize Phthalate Exposure Data
+Need to determine percent above LOD to select which Phthalate will be included then create new dataframes of raw and log-transformed values
+```{r Phthalate organize}
+
+#Split data into m1 and m2 batches
+Phthalates_M1 <- Phthalates_CompleteCovars %>%
+  dplyr::filter(contact_type=="m1")
+
+Phthalates_M2 <- Phthalates_CompleteCovars %>%
+  dplyr::filter(contact_type=="m2")
+
+#Filter each to include only the LODs
+Phthalates_M1_lod <- Phthalates_M1 %>%
+  dplyr::select(pathways_id, contains("lod"))
+rownames(Phthalates_M1_lod) <- Phthalates_M1_lod$pathways_id
+Phthalates_M1_lod <- Phthalates_M1_lod %>%
+  dplyr::select(-pathways_id)
+
+Phthalates_M2_lod <- Phthalates_M2 %>%
+  dplyr::select(pathways_id, contains("lod"))
+rownames(Phthalates_M2_lod) <- Phthalates_M2_lod$pathways_id
+Phthalates_M2_lod <- Phthalates_M2_lod %>%
+  dplyr::select(-pathways_id)
+
+#Change to factors
+Phthalates_M1_lodnames <- colnames(Phthalates_M1_lod)
+Phthalates_M1_lod[Phthalates_M1_lodnames ] <- lapply(Phthalates_M1_lod[Phthalates_M1_lodnames], factor)
+
+Phthalates_M2_lodnames <- colnames(Phthalates_M2_lod)
+Phthalates_M2_lod[Phthalates_M2_lodnames ] <- lapply(Phthalates_M2_lod[Phthalates_M2_lodnames], factor)
+
+#Summarize participants above the LOD
+#For 70% of 712 is 499
+summary(Phthalates_M1_lod)
+summary(Phthalates_M2_lod)
+
+#M1: mbp, mbzp, mcinp, mciop, mcmhp, mcpp, mecpp, mehhp, mehp, meohp, mep, mhpp, mhxp, mibp, minp, pa
+#M2: mbp, mbzp, mcinp, mciop, mcmhp, mcpp, mecpp, mehhp, mehp, meohp, mep,mhpp,mibp, mmp, pa
+#mhxp and minp is only above LOD in M1 visit, so going to remove this from both moving forward and mmp is only above for M2
+
+#Removing pa since this has not been used in prior phthalate analyses.
+#Also including dehp2 which is a composite measure of 5 metabolites that has beeen used in our prior phthalate publications (dehp2 = (mehp * (1/278.34)) + (mehhp * (1/294.34)) + (meohp * (1/292.33)) + (mecpp *(1/308.33)) + (mcmhp*(1/308.33)))
+
+Phthalates_M1_abovelod <-  Phthalates_M1 %>%
+  dplyr::select(pathways_id, mbp, mbzp, mcinp, mciop, mcmhp, mcpp, mecpp, mehhp, mehp, meohp, mep, mhpp,mibp, dehp2)
+
+
+Phthalates_M2_abovelod <-  Phthalates_M2 %>%
+  dplyr::select(pathways_id, mbp, mbzp, mcinp, mciop, mcmhp, mcpp, mecpp, mehhp, mehp, meohp, mep, mhpp,mibp, dehp2)
+
+
+#Join the M1 and M2 dataframes (removing participants that don't have measurements for both)
+
+Phthalates_combined_aboveLOD <- inner_join(Phthalates_M1_abovelod, Phthalates_M2_abovelod, by=c("pathways_id"), suffix=c("_M1", "_M2"))
+
+#Create new combined variable that is the geometric mean of the M1 and M2 concentrations
+
+Phthalates_combined_aboveLOD$mbp <- sqrt(Phthalates_combined_aboveLOD$mbp_M1 * Phthalates_combined_aboveLOD$mbp_M2)
+Phthalates_combined_aboveLOD$mbzp <- sqrt(Phthalates_combined_aboveLOD$mbzp_M1 * Phthalates_combined_aboveLOD$mbzp_M2)
+Phthalates_combined_aboveLOD$mcinp <- sqrt(Phthalates_combined_aboveLOD$mcinp_M1 * Phthalates_combined_aboveLOD$mcinp_M2)
+Phthalates_combined_aboveLOD$mciop <- sqrt(Phthalates_combined_aboveLOD$mciop_M1 * Phthalates_combined_aboveLOD$mciop_M2)
+Phthalates_combined_aboveLOD$mcmhp <- sqrt(Phthalates_combined_aboveLOD$mcmhp_M1 * Phthalates_combined_aboveLOD$mcmhp_M2)
+Phthalates_combined_aboveLOD$mcpp <- sqrt(Phthalates_combined_aboveLOD$mcpp_M1 * Phthalates_combined_aboveLOD$mcpp_M2)
+Phthalates_combined_aboveLOD$mecpp <- sqrt(Phthalates_combined_aboveLOD$mecpp_M1 * Phthalates_combined_aboveLOD$mecpp_M2)
+Phthalates_combined_aboveLOD$mehhp <- sqrt(Phthalates_combined_aboveLOD$mehhp_M1 * Phthalates_combined_aboveLOD$mehhp_M2)
+Phthalates_combined_aboveLOD$mehp <- sqrt(Phthalates_combined_aboveLOD$mehp_M1 * Phthalates_combined_aboveLOD$mehp_M2)
+Phthalates_combined_aboveLOD$meohp <- sqrt(Phthalates_combined_aboveLOD$meohp_M1 * Phthalates_combined_aboveLOD$meohp_M2)
+Phthalates_combined_aboveLOD$mep <- sqrt(Phthalates_combined_aboveLOD$mep_M1 * Phthalates_combined_aboveLOD$mep_M2)
+Phthalates_combined_aboveLOD$mhpp <- sqrt(Phthalates_combined_aboveLOD$mhpp_M1 * Phthalates_combined_aboveLOD$mhpp_M2)
+Phthalates_combined_aboveLOD$mibp <- sqrt(Phthalates_combined_aboveLOD$mibp_M1 * Phthalates_combined_aboveLOD$mibp_M2)
+Phthalates_combined_aboveLOD$dehp <- sqrt(Phthalates_combined_aboveLOD$dehp2_M1 * Phthalates_combined_aboveLOD$dehp2_M2)
+
+#Filter to only include the new variables
+Phthalates_Clean <- Phthalates_combined_aboveLOD %>%
+  dplyr::select(pathways_id, mbp, mbzp, mcinp, mciop, mcmhp, mcpp, mecpp, mehhp, mehp, meohp, mep, mhpp,mibp, dehp)
+rownames(Phthalates_Clean) <- Phthalates_Clean$pathways_id
+Phthalates_Clean <- Phthalates_Clean %>%
+  dplyr::select(-pathways_id)
+
+rownames(Phthalates_M1_abovelod) <- Phthalates_M1_abovelod$pathways_id
+Phthalates_M1_abovelod <- Phthalates_M1_abovelod %>%
+  dplyr::select(-pathways_id)
+rownames(Phthalates_M2_abovelod) <- Phthalates_M2_abovelod$pathways_id
+Phthalates_M2_abovelod <- Phthalates_M2_abovelod %>%
+  dplyr::select(-pathways_id)
+#Final Phthalate Data: 13 metabolites + 1 composite (dehp) with 712 participants that have complete covariates and sncRNA data
+```
+
+## Check overlap of participants for each chemical class
+```{r participant overlap}
+OPE_ids <- rownames(OPEs_Clean)
+Phthalate_ids <- rownames(Phthalates_Clean)
+id_overlap_list <- list("OPE"=OPE_ids, "Phthalate"=Phthalate_ids)
+ggvenn(id_overlap_list)
+```
+
+## Limit data to just the 712 with exposure data for OPE and phthalates
+```{r Final reduction}
+intersect<- intersect(OPE_ids,Phthalate_ids)
+
+OPEs_Clean_Final <- OPEs_Clean %>%
+  dplyr::filter(row.names(OPEs_Clean) %in% intersect)
+
+Phthalates_Clean_Final <- Phthalates_Clean %>%
+  dplyr::filter(row.names(Phthalates_Clean) %in% intersect)
+```
+
+
+## Check overlap of participants for each chemical class after reduction
+```{r participant overlap reduction}
+OPE_ids_Final <- rownames(OPEs_Clean_Final)
+Phthalate_ids_Final <- rownames(Phthalates_Clean_Final)
+id_overlap_list_Final <- list("OPE"=OPE_ids_Final, "Phthalate"=Phthalate_ids_Final)
+ggvenn(id_overlap_list_Final)
+```
+
+### LOD Calculation for Table
+Checking here that the LOD 70% threshold is still the same after the sample reduction to 712 participants. 70% of 712 is 499
+```{r LOD check}
+#Check OPEs
+OPE_combinedLOD_complete_reduce <- OPE_combinedLOD_complete %>%
+  dplyr::filter(row.names(OPE_combinedLOD_complete) %in% OPE_ids_Final)
+summary(OPE_combinedLOD_complete_reduce)
+#OPEs over LOD threshold: DEP, DBUP_DIBP, BCETP, BDCPP, DPHP (no changes here)
+
+#Check Phthalates
+Phthalate_M1_lods_reduce <- Phthalates_M1_lod %>%
+  dplyr::filter(row.names(Phthalates_M1_lod) %in% Phthalate_ids_Final)
+summary(Phthalate_M1_lods_reduce)
+#M1: MBP, MBZP, MCINP, MCIOP, MCMHP, MCPP, MECPP, MEHHP, MEHP, MEOHP, MEP, MHPP, MHXP, MIBP, MINP
+Phthalate_M2_lods_reduce <- Phthalates_M2_lod %>%
+  dplyr::filter(row.names(Phthalates_M2_lod) %in% Phthalate_ids_Final)
+summary(Phthalate_M2_lods_reduce)
+#M2: MBP, MBZP, MCINP, MCIOP, MCMHP, MCPP, MECPP, MEHHP, MEHP, MEOHP, MEP, MHPP, MIBP, MMP
+
+#No changes for phthalates
+#For phthalates will calculate percent over LOD as combined total from M1/M2 visit i.e. 613+613/1226*100
+
+
+```
+
+### Make Some Plots
+
+## Plot OPE Data
+Plotting raw values then plotting log values
+```{r OPE plots}
+#Raw Value Plots
+par(cex.axis=0.75)
+boxplot(OPEs_Clean_Final)
+
+#Log transform
+OPEs_Clean_Final_Log <- log(OPEs_Clean_Final)
+
+#Plot Log Values
+par(cex.axis=0.75)
+boxplot(OPEs_Clean_Final_Log)
+```
+
+## Plot Phthalate Data
+Plotting raw values then plotting log values for both the M1 and M2 separate and the combined mean values
+```{r Phthalate plots}
+#Raw Value Plot
+par(cex.axis=0.5)
+boxplot(Phthalates_M1_abovelod)
+par(cex.axis=0.5)
+boxplot(Phthalates_M2_abovelod)
+par(cex.axis=0.5)
+boxplot(Phthalates_Clean_Final)
+
+#Log Transform
+Phthalates_M1_Log_abovelod <- log(Phthalates_M1_abovelod)
+Phthalates_M2_Log_abovelod <- log(Phthalates_M2_abovelod)
+Phthalates_Clean_Final_Log <- log(Phthalates_Clean_Final)
+
+#Plot Log Values
+par(cex.axis=0.5)
+boxplot(Phthalates_M1_Log_abovelod)
+par(cex.axis=0.5)
+boxplot(Phthalates_M2_Log_abovelod)
+par(cex.axis=0.5)
+boxplot(Phthalates_Clean_Final_Log)
+```
+
+# Evaluate gestational age at time of collection
+```{r GA at collection}
+par(cex.axis=1)
+
+#OPEs
+OPE_GA <- OPEs_CompleteCovars %>%
+  dplyr::select(pathways_id, ofpr_gestage_m1, ofpr_gestage_m2) %>%
+  dplyr::filter(pathways_id %in% rownames(OPEs_Clean_Final))
+
+OPE_GA[is.na(OPE_GA)] <- 0
+OPE_GA$CombinedGA <- OPE_GA$ofpr_gestage_m1 + OPE_GA$ofpr_gestage_m2
+OPE_GA$CombinedGA_weeks <- OPE_GA$CombinedGA/7
+
+hist(OPE_GA$CombinedGA_weeks)
+summary(OPE_GA$CombinedGA_weeks)
+
+#Phthalates
+Phthalates_GA <- Phthalates_CompleteCovars %>%
+  dplyr::select(pathways_id, gest_age_sample, contact_type) %>%
+  dplyr::filter(pathways_id %in% rownames(Phthalates_Clean_Final))
+
+Phthalates_GA_m1 <- Phthalates_GA %>%
+  dplyr::filter(contact_type=="m1") %>%
+  dplyr::select(-contact_type)
+colnames(Phthalates_GA_m1) <- c("pathways_id", "GA_m1")
+Phthalates_GA_m2 <- Phthalates_GA %>%
+  dplyr::filter(contact_type=="m2") %>%
+  dplyr::select(-contact_type)
+colnames(Phthalates_GA_m2) <- c("pathways_id", "GA_m2")
+Phthalates_Average_GA <- inner_join(Phthalates_GA_m1, Phthalates_GA_m2)
+Phthalates_Average_GA$Avg_GA <- (Phthalates_Average_GA$GA_m1 + Phthalates_Average_GA$GA_m2)/2
+
+hist(Phthalates_Average_GA$Avg_GA)
+summary(Phthalates_Average_GA$Avg_GA)
+```
+
+### Combine exposures into single dataframe
+```{r combine exposures}
+
+OPEs_Clean_Final_Log$pathways_id <- rownames(OPEs_Clean_Final_Log)
+Phthalates_Clean_Final_Log$pathways_id <- rownames(Phthalates_Clean_Final_Log)
+
+
+OPEs_Clean_Final$pathways_id <- rownames(OPEs_Clean_Final)
+Phthalates_Clean_Final$pathways_id <- rownames(Phthalates_Clean_Final)
+
+Raw_OPEs_Phthalates <- full_join(OPEs_Clean_Final, Phthalates_Clean_Final, by=c("pathways_id"))
+
+
+OPEs_Phthalates <- full_join(OPEs_Clean_Final_Log, Phthalates_Clean_Final_Log, by=c("pathways_id"))
+
+rownames(OPEs_Phthalates) <- OPEs_Phthalates$pathways_id
+OPEs_Phthalates <- OPEs_Phthalates %>%
+  dplyr::select(-pathways_id)
+
+rownames(Raw_OPEs_Phthalates) <- Raw_OPEs_Phthalates$pathways_id
+Raw_OPEs_Phthalates <- Raw_OPEs_Phthalates %>%
+  dplyr::select(-pathways_id)
+
+rownames(OPEs_Clean_Final_Log) <- OPEs_Clean_Final_Log$pathways_id
+OPEs_Clean_Final_Log <- OPEs_Clean_Final_Log %>%
+  dplyr::select(-pathways_id)
+
+rownames(Phthalates_Clean_Final_Log) <- Phthalates_Clean_Final_Log$pathways_id
+Phthalates_Clean_Final_Log <- Phthalates_Clean_Final_Log %>%
+  dplyr::select(-pathways_id)
+
+rownames(OPEs_Clean_Final) <- OPEs_Clean_Final$pathways_id
+OPEs_Clean_Final <- OPEs_Clean_Final %>%
+  dplyr::select(-pathways_id)
+
+rownames(Phthalates_Clean_Final) <- Phthalates_Clean_Final$pathways_id
+Phthalates_Clean_Final <- Phthalates_Clean_Final %>%
+  dplyr::select(-pathways_id)
+```
+
+### Plot Combined Chemical Classes
+```{r plot all classes}
+
+#Creating color variable
+OPE_colors <- rep("Yellow", times=5)
+Phthalate_colors <- rep("Blue", times=14)
+plot_colors <- c(OPE_colors, Phthalate_colors)
+
+#Raw Concentration Plot
+par(cex.axis=0.4)
+boxplot(Raw_OPEs_Phthalates, col=plot_colors, ylab="Log Concentrations", main="UrinaryOPE, and Phthalate Raw Concentrations")
+
+#Log Value Plot
+par(cex.axis=0.7)
+boxplot(OPEs_Phthalates, col=plot_colors, ylab="Log Concentrations", main="Urinary OPE, and Phthalate Log Concentrations")
+
+```
+
+### Make Exposure Summary
+```{r exposure summary}
+#Step 1 Summarize
+summary(Raw_OPEs_Phthalates)
+
+#Step 2: Save as a dataframe to use for making table
+RawExposure_Summary_DF <- data.frame(unclass(summary(Raw_OPEs_Phthalates)))
+
+#Step 3: Export dataframes to make summary tables
+#write.csv(RawExposure_Summary_DF, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/RawExposureSummary_032825.csv")
+```
+
+
+### Correlations
+Going to look at metabolite correlations both within each class and across the three chemical classes
+Pearson correlations evaluate linear correlations
+```{r pearson correlations}
+
+corr_pearson_OPE <- cor(OPEs_Clean_Final_Log)
+corrplot(corr_pearson_OPE, method="color")
+print(corr_pearson_OPE)
+
+corr_pearson_Phthalate <- cor(Phthalates_Clean_Final_Log)
+corrplot(corr_pearson_Phthalate, method="color")
+print(corr_pearson_Phthalate)
+
+corr_pearson_All<- cor(OPEs_Phthalates)
+corrplot(corr_pearson_All, method="color")
+print(corr_pearson_All)
+
+```
+
+Spearman correlations evaluate correlation of monotonic relationship
+```{r spearman correlations}
+
+corr_spearman_OPE <- cor(OPEs_Clean_Final_Log, method="spearman")
+corrplot(corr_spearman_OPE, method="color")
+print(corr_spearman_OPE)
+
+corr_spearman_Phthalate <- cor(Phthalates_Clean_Final_Log, method="spearman")
+corrplot(corr_spearman_Phthalate, method="color")
+print(corr_spearman_Phthalate)
+
+corr_spearman_All<- cor(OPEs_Phthalates, method="spearman")
+corrplot(corr_spearman_All, method="color")
+print(corr_spearman_All)
+
+```
+
+Corelation Test - default here is the pearson correlation
+```{r corr test}
+corrtest <- cor.mtest(OPEs_Phthalates, conf.level = .95)
+
+corrplot(cor(OPEs_Phthalates),type="lower", method="color",order = "hclust", p.mat = corrtest$p, insig = "blank", addCoef.col = "black", number.cex=0.5)
+```
+
+
+### PCA
+Running a principal components analysis to assess variation in the data
+Including all three chemical classes for metabolites that meet the 70% over the LOD threshold
+```{r PCA}
+PCA_matrix <-as.matrix(OPEs_Phthalates)
+PC_object<-prcomp(PCA_matrix, scale=TRUE)
+PCs <- PC_object$x
+
+PCs =as.data.frame(PCs[,1:19])
+
+EVAL<-as.data.frame(matrix(NA,nrow=19,ncol=19))
+colnames(EVAL)<-c("P_DEP","P_DBUP_DIBP", "P_BCETP", "P_BDCPP", "P_DPHP", "P_MBP", "P_MBZP", "P_MCINP", "P_MCIOP", "P_MCMHP", "P_MCPP", "P_MECCP", "P_MEHHP", "P_MEHP", "P_MEOHP", "P_MEP", "P_MHPP", "P_MIBP", "P_DEHP")
+PC_nums <-c("1", "2", "3", "4", "5", "6", "7", "8", "9", "10" ,"11", "12", "13", "14", "15", "16", "17" ,"18", "19")
+
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~dep,data=OPEs_Phthalates)
+  EVAL[i,1] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~dbup_dibp,data=OPEs_Phthalates)
+  EVAL[i,2] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~bcetp,data=OPEs_Phthalates)
+  EVAL[i,3] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~bdcpp,data=OPEs_Phthalates)
+  EVAL[i,4] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~dphp,data=OPEs_Phthalates)
+  EVAL[i,5] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mbp,data=OPEs_Phthalates)
+  EVAL[i,6] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mbzp,data=OPEs_Phthalates)
+  EVAL[i,7] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mcinp,data=OPEs_Phthalates)
+  EVAL[i,8] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mciop,data=OPEs_Phthalates)
+  EVAL[i,9] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mcmhp,data=OPEs_Phthalates)
+  EVAL[i,10] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mcpp,data=OPEs_Phthalates)
+  EVAL[i,11] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mecpp,data=OPEs_Phthalates)
+  EVAL[i,12] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mehhp,data=OPEs_Phthalates)
+  EVAL[i,13] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mehp,data=OPEs_Phthalates)
+  EVAL[i,14] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~meohp,data=OPEs_Phthalates)
+  EVAL[i,15] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mep,data=OPEs_Phthalates)
+  EVAL[i,16] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mhpp,data=OPEs_Phthalates)
+  EVAL[i,17] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~mibp,data=OPEs_Phthalates)
+  EVAL[i,18] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+for (i in 1:19){
+  AOV<-aov(PCs[,i]~dehp,data=OPEs_Phthalates)
+  EVAL[i,19] <-summary(AOV)[[1]][["Pr(>F)"]][1]
+}
+
+#Proportion of Variation Explained by Each PC
+EVAL <-cbind(EVAL, PC_nums)
+EVAL$PropVar <-summary(PC_object)$importance["Proportion of Variance", 1:19]
+
+ggplot(PCs, aes(x=PC1, y=PC2)) +
+  geom_point()+
+  ggtitle("PC1 and PC2")
+
+EVAL$PC_nums <- as.numeric(EVAL$PC_nums)
+
+EVAL %>%
+  ggplot(aes(x=PC_nums, y=PropVar, group=1)) +
+  geom_line()+
+  geom_point() +
+  ggtitle("Variance by PC") + 
+  ylab("Proportion of Variance") +
+  ylim(0, 1) +
+  geom_abline(intercept=0.1, slope=0)
+
+#write.csv(EVAL, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/OPE_Phthalates_Only/ExposurePCs_032825.csv")
+```
+
+### Finalize covariates
+```{r finalize covariates}
+Final_Covariates <- Covars_Complete %>%
+  dplyr::filter(pathways_id %in% Phthalate_ids_Final)
+```
+
+### Summarize covariates
+Will use this summary to make the Table 1 Demographics
+```{r summarize covariates}
+#Changing categorical/binary covariates to factors as needed
+Final_Covariates$h_c_sex <-as.factor(Final_Covariates$h_c_sex)
+Final_Covariates$h_del_method <-as.factor(Final_Covariates$h_del_method)
+Final_Covariates$h_firstborn <-as.factor(Final_Covariates$h_firstborn)
+Final_Covariates$child_birth_year<-as.factor(Final_Covariates$child_birth_year)
+Final_Covariates$Smoking_Composite <-as.factor(Final_Covariates$Smoking_Composite)
+#Step 1 Summarize
+summary(Final_Covariates)
+
+#Step 2: Save as a dataframe to use for making table
+FinalCovar_Summary_DF <- data.frame(unclass(summary(Final_Covariates)))
+
+#Step 3: Export dataframes to make summary tables
+#write.csv(FinalCovar_Summary_DF, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/CovariateSummary_032825.csv")
+```
+
+### Save Covariates
+Saving new covariates since SG was changed to GEO Mean
+```{r save covariates}
+#write.csv(Final_Covariates, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/CleanCovariates_GeoMean_031225.csv")
+```
+
+### Save Exposure Data
+```{r save exposures}
+#write.csv(OPEs_Phthalates, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_Log_AllExposures_032825.csv")
+
+#write.csv(Raw_OPEs_Phthalates, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_Raw_AllExposures_032825.csv")
+
+
+#write.csv(OPEs_Clean_Final_Log, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_LogOPEs_032825.csv")
+
+#write.csv(OPEs_Clean_Final, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_RawOPEs_032825.csv")
+
+#write.csv(Phthalates_Clean_Final_Log, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_LogPhthalates_GeoMean_031225.csv")
+#write.csv(Phthalates_Clean_Final, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_RawPhthalates_GeoMean_031225.csv")
+
+```
+
+### Make Clean Urine Timing Figures
+```{r}
+ggplot(OPE_GA, aes(x = CombinedGA_weeks)) + 
+  geom_bar(fill = "#FACB77") +              
+  scale_x_continuous(breaks = seq(14, 40, by = 2), limits=c(14,40))+ 
+  theme_bw()  + 
+  geom_vline(xintercept=28, color="red") + 
+  xlab("Gestational Age (weeks)") + 
+  ylab("Count") + 
+  ylim(0,35)
+
+summary(OPE_GA$CombinedGA_weeks)
+
+Phthalates_GA$contact_type <- factor(Phthalates_GA$contact_type)
+ggplot(Phthalates_GA, aes(x = gest_age_sample)) + 
+  geom_bar(aes(fill = contact_type)) +              
+  scale_x_continuous(breaks = seq(14, 40, by = 2), limits=c(14,40))+ 
+  scale_fill_manual(values = c(
+    "m1" = "#9CC2ED", 
+    "m2" = "#2C7CD9"
+  )) +
+  theme_bw()  + 
+  geom_vline(xintercept=28, color="red") + 
+  xlab("Gestational Age (weeks)") + 
+  ylab("Count") + 
+  theme(legend.position = "none") + 
+  ylim(0,35)
+
+summary(Phthalates_GA$gest_age_sample)
+  
+```
+
+
+

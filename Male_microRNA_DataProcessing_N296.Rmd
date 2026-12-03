@@ -1,0 +1,167 @@
+---
+title: "sncRNA_DataProcessing"
+author: "Samantha Lapehn"
+date: "2024-07-30"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# MicroRNA Data Processing - Male Stratified
+
+This code performs the cleaning/processing steps for the microRNA sequencing CANDLE data to be used in the EDCs + microRNA project. The sequencing includes non-miRNA small non-coding RNAs which we will remove for this analysis. This version of the cleaned microRNA data will be used for the N=296 male stratified data subset for the PAH individual metabolite and PAH/All EDC mixtures analyses.
+
+
+## Load Packages
+```{r load packages}
+library(tidyverse)
+library(edgeR)
+library(stringr)
+```
+
+## Load Data
+Loading the 07/18/24 copy of all_mirs. The previous version had sample ID issues.
+```{r pressure, echo=FALSE}
+sncRNA <- readRDS(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/CANDLE_miRNA_073024copy/RawData/all_mirs_20240718.Rds")
+rownames(sncRNA) <- sncRNA$Name
+sncRNA <- sncRNA %>% 
+  dplyr::select(-Name)
+```
+
+## Convert NAs to Zeros
+Jim said that data was filtered to only include sncRNAs that have less than 10 NAs and that remaining NAs need to be converted to 0's for downstream analysis.
+```{r NA conversion}
+sum(is.na(sncRNA))
+
+sncRNA[is.na(sncRNA)] <- 0
+
+sum(is.na(sncRNA))
+```
+
+## Remove participants without complete covariates
+```{r remove participants}
+#Step 1: Load complete covariates
+CompleteCovars <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/CleanCovariates_081624.csv")
+#Step 1B: Make Males Only
+CompleteCovars <- CompleteCovars %>%
+  dplyr::filter(h_c_sex=="M")
+#Step 2: Make vector of Complete Covar participant IDs
+CompleteCovar_IDs <- CompleteCovars$pathways_id
+
+#Step 3: Transpose sncRNAseq data to make pathways_id into a column
+sncRNA_transpose <- data.frame(t(sncRNA))
+
+#Step 4: Remove participants that don't have complete covariates
+sncRNA_completecovars <- sncRNA_transpose %>%
+  dplyr::filter(row.names(sncRNA_transpose) %in% CompleteCovar_IDs)
+
+#Step 5: change the orientation and format to a matrix
+sncRNA_completecovars <-data.frame(t(sncRNA_completecovars))
+
+#Step 6: change values to numeric from character
+sncRNA_completecovars_numeric <- mutate_all(sncRNA_completecovars, function(x) as.numeric(as.character(x)))
+
+```
+
+## Remove piRNAs
+We decided to focus exclusively on microRNAs since piRNA annotation is not very clear
+```{r remove piRNAs}
+#Step 1: Make rownames into a column of gene names
+sncRNA_completecovars_numeric$genename <-rownames(sncRNA_completecovars)
+
+#Step 2: Remove piRNAs
+miRNAs <- sncRNA_completecovars_numeric %>%
+  dplyr::filter(!grepl('piR',genename))
+
+#Step 3: Check that only miRNAs remain
+#MicroRNAs
+sum(str_count(miRNAs$genename, "miR|let")) #some of the miRNAs contain hsa.let in their name instead of hsa.miR
+#piRNAs
+sum(str_count(miRNAs$genename,"piR"))
+
+#Step 4: Remove genename column
+miRNAs <- miRNAs %>%
+  dplyr::select(-genename)
+```
+
+## Check average miRNA expression
+```{r average expression}
+#Step 1: change to matrix
+miRNAs_matrix <- as.matrix(miRNAs)
+
+#Step 2: Calculate/plot average expression before cpm transformation
+avg_expr <- rowMeans(miRNAs_matrix)
+hist(avg_expr)
+
+#Step 3: Change to logcpm and replot
+logcpm <- cpm(miRNAs_matrix, log=T)
+hist(logcpm)
+dim(logcpm)
+```
+
+## Filter for logcpm<0
+```{r filter}
+keep<-rowMeans(logcpm)>0
+summary(keep)
+
+logcpm_filt <- logcpm[keep,]
+counts_filt<-miRNAs_matrix[keep,]
+
+#Plot and check dimensions after filtering
+hist(logcpm_filt)
+dim(logcpm_filt)
+dim(counts_filt)
+
+#Check for duplicates
+summary(duplicated(logcpm_filt))
+
+```
+
+### Reorder
+```{r reorder}
+counts_filt_DF <- data.frame(counts_filt)
+
+CompleteCovars <- CompleteCovars %>%
+  dplyr::select(-X)
+rownames(CompleteCovars) <- CompleteCovars$pathways_id
+CompleteCovars <- CompleteCovars %>%
+  dplyr::select(-pathways_id)
+
+#Check order
+sum(colnames(counts_filt_DF) == rownames(CompleteCovars))
+
+#Reorder
+
+CompleteCovars_Reorder <-CompleteCovars[colnames(counts_filt_DF),]
+
+#Check order
+sum(colnames(counts_filt_DF) == rownames(CompleteCovars_Reorder))
+
+#Save reordered covariates
+#write.csv(CompleteCovars_Reorder, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/ReorderCompleteCovariates_081624.csv")
+```
+
+
+## TMM Normalization
+Perform TMM normalization on filtered counts
+```{r TMM Norm}
+#Make DGEList
+Y<- DGEList(counts=counts_filt)
+
+Y_norm<-calcNormFactors(Y,method="TMM") #This is the Default Method
+
+#Plot before and after normalization
+boxplot(cpm(Y,log=T)[,1:100], main="Before Normalization")
+
+boxplot(cpm(Y_norm,log=T)[,1:100], main="After Normalization")
+```
+
+## Save filtered/normalized data
+```{r save}
+#save(Y_norm, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/Male_FilteredNormalizedCounts_miRNAs_forPAHs_051625.RData")
+```
+

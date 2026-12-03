@@ -1,0 +1,294 @@
+---
+title: "OPE_Phthalate_SGAdjustment_forSummaryTableFigure"
+author: "Samantha Lapehn"
+date: "2026-01-05"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## OPE and Phthlate SG Adjustment 
+
+This code will clean the OPE and Phthalate data for SG-adjusted values for use only in the EDC Boxplot and summary table. All other analyses will be done with the previously cleaned data that is not directly adjustd for SG (but later adjusted for SG in linear models).
+
+
+OPEs have a single timepoint of measurement, whereas phthalates have two visits.   
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(corrplot)
+library(stats)
+library(ggvenn)
+```
+
+### Load Exposure and Covariate Data
+Will also load RNAseq data her since it contains the sequencing batch variable which needs formatted to be added to the covariates
+```{r load data}
+
+OPEs_and_Covariates <-read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/Exposures_Covariates/OPE_data.csv")
+  
+Phthalates_and_Covariates <-read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/Exposures_Covariates/phthalates_9Apr2020.csv")
+```
+
+### Load Clean Data for Filtering
+Since the data has already been cleaned we will filter here to just the participants included in the analysis
+```{r sncRNA load}
+OPEs_Raw_NoAdjustment_Clean <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_RawOPEs_032825.csv")
+
+Phthalates_Raw_NoAdjustment_Clean <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_RawPhthalates_GeoMean_031225.csv")
+```
+
+### Filter data
+Remove participants that aren't included in the analysis
+```{r filter}
+#OPEs
+dim(OPEs_and_Covariates)
+OPEs_Filtered <- OPEs_and_Covariates %>%
+  dplyr::filter(pathways_id %in% OPEs_Raw_NoAdjustment_Clean$X)
+dim(OPEs_Filtered)
+
+rownames(OPEs_Raw_NoAdjustment_Clean) <- OPEs_Raw_NoAdjustment_Clean$X
+OPEs_Raw_NoAdjustment_Clean <- OPEs_Raw_NoAdjustment_Clean %>%
+  dplyr::select(-X)
+
+#Phthalates
+
+dim(Phthalates_and_Covariates)
+Phthalates_Filtered <- Phthalates_and_Covariates %>%
+  dplyr::filter(pathways_id %in% Phthalates_Raw_NoAdjustment_Clean$X)
+dim(Phthalates_Filtered)
+#Note the phthalates need to be combiend across visits so it is normal that this number is still high
+
+rownames(Phthalates_Raw_NoAdjustment_Clean) <- Phthalates_Raw_NoAdjustment_Clean$X
+Phthalates_Raw_NoAdjustment_Clean <- Phthalates_Raw_NoAdjustment_Clean %>%
+  dplyr::select(-X)
+```
+
+### Pull Data of Interest
+```{r pull data}
+#For phthalates- there are already SG-adjusted values present, so we'll pull those directly. 
+phthalate_names <- colnames(Phthalates_Raw_NoAdjustment_Clean)
+phthalate_names_topull <-paste0(phthalate_names, "_adj") 
+phthalate_names_topull[phthalate_names_topull == "dehp_adj"] <- "dehp2_adj"
+Phthalates_Filtered_Selected <- Phthalates_Filtered %>%
+  dplyr::select(pathways_id, contact_type, all_of(phthalate_names_topull))
+
+
+#For OPE we will need to separately pull M1 and M2 values then combine to single dataframe
+#Note: only pulling OPEs used in the final analysis based on LODs
+OPE_M1_Filtered_Selected <- OPEs_Filtered %>%
+  dplyr::select(pathways_id, m1_sg, dep_m1, dbup_dibp_m1, bcetp_m1, bdcpp_m1, dphp_m1) %>%
+  na.omit()
+
+OPE_M2_Filtered_Selected <- OPEs_Filtered %>%
+  dplyr::select(pathways_id, m2_sg, dep_m2, dbup_dibp_m2, bcetp_m2, bdcpp_m2, dphp_m2) %>%
+  na.omit()
+
+#Also need to pull SGs from the full OPE dataset to calculate the medians for each visit
+OPEs_Unfiltered_M1_SG <- OPEs_and_Covariates %>%
+  dplyr::select(pathways_id, m1_sg) %>%
+  na.omit()
+OPE_m1_median_sg <- median(OPEs_Unfiltered_M1_SG$m1_sg)
+OPEs_Unfiltered_M2_SG <- OPEs_and_Covariates %>%
+  dplyr::select(pathways_id, m2_sg) %>%
+  na.omit()
+OPE_m2_median_sg <- median(OPEs_Unfiltered_M2_SG$m2_sg)
+```
+
+### SG Adjust OPE Data
+The OPE data needs to be SG-adjusted using the Levine & Fahy // Boehniger equation which is as follows: 
+
+AdjustedConcentration = RawConcentration x (SGreference - 1)/(SGsample - 1)
+
+For the reference SG I will be the SG median for each visit. Calculated using the unfiltered data in this chunk. 
+```{r OPE SG Adjust}
+#Prepare Median SG Values for each Visit using the unfiltered data
+OPEs_Unfiltered_M1_SG <- OPEs_and_Covariates %>%
+  dplyr::select(pathways_id, m1_sg) %>%
+  na.omit()
+OPE_m1_median_sg <- median(OPEs_Unfiltered_M1_SG$m1_sg)
+OPEs_Unfiltered_M2_SG <- OPEs_and_Covariates %>%
+  dplyr::select(pathways_id, m2_sg) %>%
+  na.omit()
+OPE_m2_median_sg <- median(OPEs_Unfiltered_M2_SG$m2_sg)
+
+#Perform Adjustment separately for each Visit
+OPEs_M1_Adjusted <- OPE_M1_Filtered_Selected %>%
+  mutate(
+    across(
+      ends_with("_m1"),
+      ~ .x * ((OPE_m1_median_sg - 1) / (m1_sg - 1)),
+      .names = "{.col}_adj"
+    )
+  )
+
+OPEs_M2_Adjusted <- OPE_M2_Filtered_Selected %>%
+  mutate(
+    across(
+      ends_with("_m2"),
+      ~ .x * ((OPE_m2_median_sg - 1) / (m2_sg - 1)),
+      .names = "{.col}_adj"
+    )
+  )
+
+#Remove unadjusted columns
+OPEs_M1_Adjusted <- OPEs_M1_Adjusted[,-(2:7)]
+OPEs_M2_Adjusted <- OPEs_M2_Adjusted[,-(2:7)]
+
+#Remove m1 and m2 designations in colnames
+colnames(OPEs_M1_Adjusted) <- gsub("_m1_", "_", colnames(OPEs_M1_Adjusted))
+colnames(OPEs_M2_Adjusted) <- gsub("_m2_", "_", colnames(OPEs_M2_Adjusted))
+#Combine M1 and M2
+#Note: Participants should only have a measurement for one or the other, but let's check first
+sum(OPEs_M1_Adjusted$pathways_id %in% OPEs_M2_Adjusted$pathways_id)
+colnames(OPEs_M1_Adjusted)==colnames(OPEs_M2_Adjusted)
+OPEs_Adjusted <- rbind(OPEs_M1_Adjusted, OPEs_M2_Adjusted)
+
+#Update formatting
+rownames(OPEs_Adjusted) <- OPEs_Adjusted$pathways_id
+OPEs_Adjusted <- OPEs_Adjusted %>%
+  dplyr::select(-pathways_id)
+
+#Natural Log Transform
+OPEs_Adjusted_Log <- log(OPEs_Adjusted)
+```
+
+
+### Geometric Mean for Phthalates
+The Phthalates SG-adjusted data will undergo a geometric mean of m1 and m2 visits
+```{r Phthalate organize}
+#Split data into m1 and m2 visits
+Phthalates_M1 <- Phthalates_Filtered_Selected %>%
+  dplyr::filter(contact_type=="m1") %>%
+  dplyr::select(-contact_type)
+rownames(Phthalates_M1) <- Phthalates_M1$pathways_id
+Phthalates_M1 <- Phthalates_M1 %>%
+  dplyr::select(-pathways_id)
+
+Phthalates_M2 <- Phthalates_Filtered_Selected %>%
+  dplyr::filter(contact_type=="m2")  %>%
+  dplyr::select(-contact_type)
+rownames(Phthalates_M2) <- Phthalates_M2$pathways_id
+Phthalates_M2 <- Phthalates_M2 %>%
+  dplyr::select(-pathways_id)
+
+#Add suffix to each 
+colnames(Phthalates_M1) == colnames(Phthalates_M2)
+sum(rownames(Phthalates_M1)==rownames(Phthalates_M2))
+dim(Phthalates_M1)
+dim(Phthalates_M2)
+#Rows and columns are aligned- so we can do geometric mean like this. Note: This formula is only accurate because it's two values.
+Phthalates_Adjusted <- sqrt(Phthalates_M1 * Phthalates_M2)
+
+#Natural Log Transform
+Phthalates_Adjusted_Log <- log(Phthalates_Adjusted)
+```
+
+### Make Some Plots
+
+Plotting raw values then plotting log values for both the SG-adjusted and non-adjusted values
+```{r plots}
+#OPEs
+#Raw Value Plots
+par(cex.axis=0.75)
+boxplot(OPEs_Raw_NoAdjustment_Clean, main="Raw OPEs- No SG Adjustment")
+boxplot(OPEs_Adjusted, main="Raw OPEs-SG Adjusted")
+
+#Plot Log Values
+par(cex.axis=0.75)
+boxplot(log(OPEs_Raw_NoAdjustment_Clean), main="Natural Log OPEs- No SG Adjustment")
+boxplot(OPEs_Adjusted_Log, main="Natural Log OPEs-SG Adjusted")
+
+#Phthalates
+#Raw Value Plots
+par(cex.axis=0.75)
+boxplot(Phthalates_Raw_NoAdjustment_Clean, main="Raw Phthalates- No SG Adjustment")
+boxplot(Phthalates_Adjusted, main="Raw Phthalates-SG Adjusted")
+
+#Plot Log Values
+par(cex.axis=0.75)
+boxplot(log(Phthalates_Raw_NoAdjustment_Clean), main="Natural Log Phthalates- No SG Adjustment")
+boxplot(Phthalates_Adjusted_Log, main="Natural Log Phthalates-SG Adjusted")
+
+```
+
+
+
+### Make Exposure Summary
+Will use this summary to make Supplemental Table 1
+```{r exposure summary}
+#Step 1 Summarize
+summary(OPEs_Adjusted)
+summary(Phthalates_Adjusted)
+
+#Step 2: Save as a dataframe to use for making table
+RawExposure_Summary_DF_OPEs <- data.frame(unclass(summary(OPEs_Adjusted)))
+RawExposure_Summary_DF_Phthalates <- data.frame(unclass(summary(Phthalates_Adjusted)))
+
+#Step 3: Export dataframes to make summary tables
+#write.csv(RawExposure_Summary_DF_OPEs, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/OPE_SGadjusted_RawExposureSummary_010526.csv")
+#write.csv(RawExposure_Summary_DF_Phthalates, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Phthalates_SGadjusted_RawExposureSummary_010526.csv")
+```
+
+
+### Correlations
+Going to look at metabolite correlations both within each class and across the three chemical classes
+Pearson correlations evaluate linear correlations
+```{r pearson correlations}
+
+corr_pearson_OPE <- cor(OPEs_Adjusted_Log)
+corrplot(corr_pearson_OPE, method="color")
+print(corr_pearson_OPE)
+
+corr_pearson_Phthalate <- cor(Phthalates_Adjusted_Log)
+corrplot(corr_pearson_Phthalate, method="color")
+print(corr_pearson_Phthalate)
+
+```
+
+Spearman correlations evaluate correlation of monotonic relationship
+```{r spearman correlations}
+
+corr_spearman_OPE <- cor(OPEs_Adjusted_Log, method="spearman")
+corrplot(corr_spearman_OPE, method="color")
+print(corr_spearman_OPE)
+
+corr_spearman_Phthalate <- cor(Phthalates_Adjusted_Log, method="spearman")
+corrplot(corr_spearman_Phthalate, method="color")
+print(corr_spearman_Phthalate)
+
+
+```
+
+Corelation Test - default here is the pearson correlation
+```{r corr test}
+#OPEs
+corrtest_OPE <- cor.mtest(OPEs_Adjusted_Log, conf.level = .95)
+
+corrplot(cor(OPEs_Adjusted_Log),type="lower", method="color",order = "hclust", p.mat = corrtest_OPE$p, insig = "blank", addCoef.col = "black", number.cex=0.5)
+
+#Phthalates
+corrtest_Phthalates <- cor.mtest(Phthalates_Adjusted_Log, conf.level = .95)
+
+corrplot(cor(Phthalates_Adjusted_Log),type="lower", method="color",order = "hclust", p.mat = corrtest_Phthalates$p, insig = "blank", addCoef.col = "black", number.cex=0.5)
+```
+
+### Save Exposure Data
+```{r save exposures}
+#write.csv(OPEs_Adjusted_Log, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_SGAdjusted_NaturalLogOPEs_010526.csv")
+
+#write.csv(OPEs_Adjusted, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_SGAdjusted_RawOPEs_010526.csv")
+
+#write.csv(Phthalates_Adjusted_Log, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_SGAdjusted_NaturalLogPhthalates_GeoMean_010526.csv")
+#write.csv(Phthalates_Adjusted, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_SGAdjusted_RawPhthalates_GeoMean_010526.csv")
+
+```
+
+
+
+

@@ -1,0 +1,139 @@
+---
+title: "EDC BoxPlot- SG Adjusted"
+author: "Samantha Lapehn Young"
+date: "2026-01-05"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## EDC Boxplot - SG Adjusted
+
+Making an EDC boxplot. There are different sample numbers for PAHs (N=613) vs OPES & Phthalate (N=712). Values are specific gravity adjusted here, but will be unadjusted in models which include SG as a covariate.
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(pheatmap)
+```
+
+## Load Data
+Loading cleaned and natural log-transformed data here
+
+Also loading information about LODs
+
+```{r load data}
+OPEs <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_SGAdjusted_NaturalLogOPEs_010526.csv")
+colnames(OPEs) <- toupper(colnames(OPEs))
+colnames(OPEs) <- sub("_ADJ$", "", colnames(OPEs)) 
+rownames(OPEs) <- OPEs$X
+OPEs <- OPEs %>%
+  dplyr::select(-X)
+
+Phthalates <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_SGAdjusted_NaturalLogPhthalates_GeoMean_010526.csv")
+colnames(Phthalates) <- toupper(colnames(Phthalates))
+colnames(Phthalates) <- sub("_ADJ$", "", colnames(Phthalates)) 
+rownames(Phthalates) <- Phthalates$X
+Phthalates <- Phthalates %>%
+  dplyr::select(-X)
+
+PAHs <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/Clean_SGAdjusted_NaturalLogPAHs_010526.csv")
+colnames(PAHs) <- c("X", "1-OH-NAP", "2-OH-NAP", "2-OH-PHEN", "3-OH-PHEN", "1/9-OH-PHEN", "2/3/9-OH-FLUO", "1-OH-PYR")
+rownames(PAHs) <- PAHs$X
+PAHs <- PAHs %>%
+  dplyr::select(-X)
+
+AboveLOD <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/EDC_AboveLODvalues_miRNAProject.csv")
+```
+
+### Organize Data
+```{r}
+OPEs <-OPEs[order(-sapply(OPEs, median))]
+colnames(OPEs)[colnames(OPEs) == 'DBUP_DIBP'] <- 'DBUP & DIBP'
+boxplot(OPEs)
+
+
+Phthalates <-Phthalates[order(-sapply(Phthalates, median))]
+colnames(Phthalates)[colnames(Phthalates) == 'DEHP2'] <- 'DEHP'
+boxplot(Phthalates)
+
+PAHs <-PAHs[order(-sapply(PAHs, median))]
+boxplot(PAHs)
+```
+
+
+### Combine into one dataframe
+```{r combine}
+sum(rownames(OPEs)%in% rownames(Phthalates))
+
+#Note by=0 is rownames
+AllExposures_temp <-merge(OPEs, Phthalates, by=0, all=TRUE)
+rownames(AllExposures_temp) <- AllExposures_temp$Row.names
+AllExposures_temp <- AllExposures_temp %>%
+  dplyr::select(-Row.names)
+AllExposures <- merge(AllExposures_temp, PAHs, by=0, all=TRUE)
+rownames(AllExposures) <- AllExposures$Row.names
+AllExposures<-AllExposures[,2:27]
+```
+
+### Boxplot
+```{r boxplot}
+colors <-c(rep("#FACB77", 5), rep("#2C7CD9", 14), rep("#36A284",7))
+boxplot(AllExposures, col=colors, las=3, ylab="Natural Log Concentration (ng/mL)", cex.axis=0.75)
+```
+
+
+### Heatmap
+Adding a heatmap to see participant by participant patterns in exposure. 
+
+```{r heatmap}
+#Remove DEHP from heatmap since it's dependent on 5 of the phthalate metabolites
+AllExposures_Heatmap <- AllExposures %>%
+  dplyr::select(-DEHP)
+
+#column annotation
+col_annot <- data.frame(colors)
+rownames(col_annot) <- colnames(AllExposures)
+col_annot <- col_annot %>%
+  mutate(
+    EDC = case_when(
+      colors == "#FACB77"   ~ "Organophosphate Ester",
+      colors == "#2C7CD9"  ~ "Phthalate",
+      colors == "#36A284" ~ "Polycyclic Aromatic Hydrocarbon",
+      TRUE             ~ NA_character_
+    )
+  ) %>%
+  dplyr::select(-colors)
+
+annot_colors <- list(
+  EDC = c(
+    'Polycyclic Aromatic Hydrocarbon'        = "#36A284",
+    'Phthalate' = "#2C7CD9",
+    'Organophosphate Ester'      = "#FACB77"
+  )
+)
+  
+
+rownames(col_annot) <- colnames(AllExposures)
+library(pheatmap)
+length(colors)
+dim(AllExposures_Heatmap)
+pheatmap(
+  AllExposures_Heatmap,
+  cluster_rows = TRUE,
+  cluster_cols = TRUE, 
+  show_rownames=FALSE, 
+  scale="none", 
+  na_col = "grey", 
+  annotation_col = col_annot,
+  annotation_colors=annot_colors
+)
+```
+
+
+
+

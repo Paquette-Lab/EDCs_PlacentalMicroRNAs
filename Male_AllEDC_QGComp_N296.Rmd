@@ -1,0 +1,249 @@
+---
+title: "QGComp for All EDCs- miRNA"
+author: "Samantha Lapehn"
+date: "05-02-2025"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+## QGComp for PAHs, OPEs, and Phthalates (All EDC Mixture) with miRNAs - Male Stratified
+Using this code to run quantile g-based computation for OPE mixtures and the placental transcriptome using code shared by Dennis Khodsevich. https://github.com/D-Khodasevich/EWAS_QGComp
+
+Sample size is N=296 in line with the availability of male stratified PAH data which is lower than OPEs and Phthalates.
+
+
+
+### Load Packages and Functions
+```{r packages}
+library(tidyverse)
+library(qgcomp)
+library(data.table)
+library(edgeR)
+
+source("/Volumes/paquette_a/slapehn/OPE_and_PlacentalTranscriptome/EWAS_QGComp Code from Dennis/EWAS_QGComp_Functions_Update3.R")
+#Updated source code received 8/21/23 and should fix the output when using the "full" option for the main and bootstrap functions
+```
+
+### Load Data
+Need covariates and exposure data
+NOTE: Different data used for OPE + Phthalates analyses that had higher sample size after excluding PAHs. Using this sample size/data version only for PAH analysis. 
+```{r load data}
+load(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/FilteredNormalizedCounts_miRNAs_081624.RData")
+CompleteCovars_Final_forPAH <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/ReorderCompleteCovariates_081624.csv")
+Metabolite_LogConc_forPAH <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_PAH_Phthalates_Data/Clean_Log_AllExposures_081624.csv")
+
+CompleteCovars_Final_forOPEPhthalate <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/ReorderCompleteCovariates_032825.csv")
+Metabolite_LogConc_forOPEPhthalate <- read.csv("/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Data/OPE_Phthalates_Only/Clean_Log_AllExposures_032825.csv")
+
+
+```
+
+### Prepare Exposure Data
+Removing dehp since it was not actually measured and is a molar sum of some of the metabolite values.
+```{r prep exposure data}
+rownames(Metabolite_LogConc_forPAH) <- Metabolite_LogConc_forPAH$X
+Metabolite_LogConc_forPAH <- Metabolite_LogConc_forPAH %>%
+  dplyr::select(-X)
+PAHs <-Metabolite_LogConc_forPAH[,1:7]
+rownames(PAHs) <- rownames(Metabolite_LogConc_forPAH)
+
+rownames(Metabolite_LogConc_forOPEPhthalate) <- Metabolite_LogConc_forOPEPhthalate$X
+Metabolite_LogConc_forOPEPhthalate <- Metabolite_LogConc_forOPEPhthalate %>%
+  dplyr::filter(X %in% rownames(Metabolite_LogConc_forPAH))
+Metabolite_LogConc_forOPEPhthalate <- Metabolite_LogConc_forOPEPhthalate %>%
+  dplyr::select(-X)
+#Check that rows are in the same order
+sum(rownames(Metabolite_LogConc_forOPEPhthalate) == rownames(PAHs))
+PAHs <- PAHs[rownames(Metabolite_LogConc_forOPEPhthalate), ]
+sum(rownames(Metabolite_LogConc_forOPEPhthalate) == rownames(PAHs))
+Mixture <- cbind(Metabolite_LogConc_forOPEPhthalate, PAHs)
+Mixture <- Mixture %>%
+  dplyr::select(-dehp)
+
+Xnm <- colnames(Mixture)
+
+```
+
+### Prepare Covariate Data
+Need to remove any covariates that we aren't using
+```{r covar prep}
+CombinedCovars <- right_join(CompleteCovars_Final_forOPEPhthalate, CompleteCovars_Final_forPAH)
+CombinedCovars <- CombinedCovars %>%
+  dplyr::filter(h_c_sex=="M")
+
+#Calculate the average SG of all three EDC classes to use as SG proxy
+CombinedCovars$Avg_SG <- (CombinedCovars$PAH_SG + CombinedCovars$OPE_SG + CombinedCovars$Phthalate_Avg_SG)/3
+
+Covariates_Selected <- CombinedCovars %>%
+  dplyr::select(X, h_m_prepreg_bmi, h_m_delivery_age, MatRaceRecode, MatEducRecode, Smoking_Composite, h_del_method, h_firstborn, LaborRecode, sncRNA_batch, Avg_SG)
+Covars <- Covariates_Selected
+
+covars <- c("h_m_prepreg_bmi", "h_m_delivery_age", "MatRaceRecode", "MatEducRecode", "Smoking_Composite", "h_del_method", "h_firstborn", "LaborRecode", "sncRNA_batch", "Avg_SG")
+
+```
+
+### Combine Covariate and Exposure Data into Single dataframe
+```{r combine exposure and covar for OPE}
+Mixture$X <- rownames(Mixture)
+Pheno <- inner_join(Covars, Mixture, by=c("X"))
+rownames(Pheno) <- Pheno$X
+Pheno <- Pheno %>%
+  dplyr::select(-X)
+
+#Make sure certain covariates are indicated as factors
+Pheno$MatRaceRecode <- as.factor(Pheno$MatRaceRecode)
+Pheno$LaborRecode <- as.factor(Pheno$LaborRecode)
+Pheno$MatEducRecode <- as.factor(Pheno$MatEducRecode)
+Pheno$sncRNA_batch<- as.factor(Pheno$sncRNA_batch)
+Pheno$h_del_method<- as.factor(Pheno$h_del_method)
+Pheno$Smoking_Composite <- as.factor(Pheno$Smoking_Composite)
+Pheno$h_firstborn <- as.factor(Pheno$h_firstborn)
+
+#Check data types
+summary(Pheno)
+
+```
+
+
+### Prep Expression Data
+```{r expr prep}
+meth <- cpm(Y_norm$counts, log=T)
+meth <- meth[, colnames(meth) %in% CombinedCovars$X]
+dim(meth)
+```
+
+### Check that order of Expression and Pheno Data are the same
+```{r check order}
+check<- colnames(meth) == rownames(Pheno)
+sum(check)
+
+meth <- meth[, rownames(Pheno)]
+check<- colnames(meth) == rownames(Pheno)
+sum(check)
+```
+
+## Bootstrap EWAS QGComp
+will perform bootstrapping 
+
+### Run Bootstrap EWAS QGComp
+Two new parametes need to be set for bootstrap version: 
+
+Bval is the number of bootstraps to perform
+seedval is to set a seed for reproducibility
+
+```{r bootstrap}
+ewas_qgcomp_fit.boot <- ewas_qgcomp.boot(pheno = Pheno, meth = meth, 
+                           mix_comp = Xnm, covars = covars, mval_conversion=FALSE, 
+            qval=4, output_type="full", Bval=1000, seedval=1234)
+
+save(ewas_qgcomp_fit.boot, file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_Male_N269_051725.Rdata")
+```
+
+### Check for sig results
+Using p<0.005 here for significance
+```{r filter}
+AllEDC_QGComp_results <- ewas_qgcomp_fit.boot$results
+
+AllEDC_QGComp_results$FDR <- p.adjust(AllEDC_QGComp_results$pval, method="BH")
+AllEDC_QGComp_Sig <- AllEDC_QGComp_results %>%
+  dplyr::filter(pval<0.005)
+#save unfiltered results dataframe
+#write.csv(AllEDC_QGComp_results, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_Male_N269_051725.csv")
+
+#write.csv(AllEDC_QGComp_Sig, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Sig_Results_Male_N269_051725.csv")
+```
+
+### Plot Component Effects for Figure
+```{r}
+
+#load(file="/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Results_Male_N269_051725.Rdata")
+CE <- ewas_qgcomp_fit.boot$component_effects
+#Filter to just genes that had signficance
+CE_Sig <- CE %>%
+  dplyr::filter(CE$probeID %in% AllEDC_QGComp_Sig$probeID)
+
+
+colnames(CE_Sig) <- c("probeID", "EDC", "Weight")
+
+CE_Sig$EDC <- toupper(CE_Sig$EDC)
+
+CE_Sig$color_group <- c(rep("#FACB77", 5), rep("#2C7CD9", 13), rep("#36A284", 7))
+
+# Use that for manual fill
+ggplot(CE_Sig, aes(x = EDC, y = Weight, fill = color_group)) +
+  geom_col() +
+  facet_wrap(~ probeID, scales = "free_y") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  scale_fill_manual(values = c("#FACB77" = "#FACB77", "#2C7CD9" = "#2C7CD9", "#36A284" = "#36A284")) +
+  labs(x = "EDC Metabolite", y = "Weight") + 
+  ylim(-0.25, 0.25)
+```
+
+### Plot frequency of component direction
+```{r}
+CE_Sig_Up <- CE_Sig %>%
+  dplyr::filter(Weight>0)
+
+CE_Sig_Down <- CE_Sig %>%
+  dplyr::filter(Weight<0)
+
+p1<-ggplot(CE_Sig_Down, aes(x = EDC, fill = color_group)) +
+  geom_bar() +
+  theme_bw() +
+  xlab(NULL) +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1)) +
+  labs(
+    title = "Frequency of Negative Weights", 
+    subtitle = "For miRNA with p<0.005"
+  ) + 
+  ylab("Count") + 
+  xlab("EDC Metabolite")+
+  scale_fill_manual(values = c("#FACB77" = "#FACB77", "#2C7CD9" = "#2C7CD9", "#36A284" = "#36A284"))
+
+p2<-ggplot(CE_Sig_Up, aes(x = EDC, fill = color_group)) +
+  geom_bar() +
+  theme_bw() +
+  xlab(NULL) +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1)) +
+  labs(
+    title = "Frequency of Positive Weights", 
+    subtitle = "For miRNA with p<0.005"
+  )+ 
+  ylab("Count") + 
+  xlab("EDC Metabolite")+
+  scale_fill_manual(values = c("#FACB77" = "#FACB77", "#2C7CD9" = "#2C7CD9", "#36A284" = "#36A284"))
+library(patchwork)
+p1 + p2
+
+```
+
+### Rearrange the CE to add to main data
+```{r}
+tojoin <- CE_Sig %>%
+  dplyr::select(-color_group)
+
+wide_CE <- pivot_wider(
+  data = tojoin,
+  names_from = EDC,
+  values_from = Weight
+)
+
+### Join with Other Results
+SigResults_CE <- inner_join(AllEDC_QGComp_Sig, wide_CE, by=c("probeID"))
+SigResults_CE$EDC <-c("All EDC")
+SigResults_CE$Sample <- c("Male")
+
+#write.csv(SigResults_CE, "/Volumes/paquette_a/slapehn/EDCs_sncRNAs_CANDLE/Results/AllEDC_QGComp_Sig_Results_Male_withCompEffects_N269_051725.csv")
+
+```
+
+
+
+
